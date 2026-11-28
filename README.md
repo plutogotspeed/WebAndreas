@@ -6,6 +6,7 @@ This project is an attempt at porting San Andreas to web through AI Development.
 
 # Progress
 - Loading Screen - Yes
+- Main Menu - Yes
 - RenderWare 3D Game Rendering - No
 - Shaders - No
 - Story - No
