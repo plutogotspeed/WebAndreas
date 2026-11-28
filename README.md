@@ -7,3 +7,5 @@ This project is an attempt at porting San Andreas to web through AI Development.
 - 3D Game Rendering - No
 - Shaders - No
 - Story - No
+## Credits
+- https://github.com/gta-reversed/gta-reversed - Providing reversed version of San Andreas.
