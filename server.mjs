@@ -1,8 +1,12 @@
 // Dev server for the SA web port.
 //
-// Serves the web app from ./web and exposes the *your own* game assets read-only
+// Serves this folder as the web app and exposes *your own* game assets read-only
 // under /game/... so the port parses the genuine RenderWare files instead of
 // shipping copies of them.
+//
+// The folder does not have to live inside the game installation:
+//   node server.mjs                              # game = parent folder of this repo
+//   SA_GAME_DIR=/path/to/GTA\ San\ Andreas node server.mjs
 import { createServer } from 'node:http';
 import { createReadStream, promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -11,7 +15,8 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // The repo root *is* the web app: index.html sits next to this file.
 const WEB_ROOT = __dirname;
-const GAME_ROOT = path.resolve(__dirname, '..');
+// SA_GAME_DIR wins, so the repo can sit anywhere (e.g. cloned from GitHub).
+const GAME_ROOT = path.resolve(process.env.SA_GAME_DIR || path.join(__dirname, '..'));
 
 // Own env names: a generic PORT/HOST in the shell must not silently change the bind.
 const PORT = Number(process.env.SA_PORT || 8080);
@@ -19,7 +24,12 @@ const HOST = process.env.SA_HOST || '127.0.0.1';
 
 // Only these game files may be read by the browser, and never anything else
 // from the installation directory.
-const GAME_ASSET_PATHS = [/^models\/txd\/[\w.-]+\.txd$/i];
+const GAME_ASSET_PATHS = [
+    /^models\/txd\/[\w.-]+\.txd$/i, // LOADSCS.txd, fronten1.txd
+    /^models\/[\w.-]+\.txd$/i,      // fonts.txd
+    /^text\/[\w.-]+\.gxt$/i,        // american.gxt
+    /^data\/[\w.-]+\.dat$/i,        // fonts.dat
+];
 
 const MIME = {
     '.html': 'text/html; charset=utf-8',

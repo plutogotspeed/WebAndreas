@@ -39,6 +39,15 @@ public:
     // `tint.a` scales the texture alpha (vertex alpha from CSprite2d::Draw).
     void DrawSprite(const RwTexture& tex, const CRect& rect, CRGBA tint);
 
+    // Draws the normalized sub-rect [u0,v0]-[u1,v1] of `tex` into `rect`.
+    // Used by CFont::PrintChar, which addresses single glyph cells of the atlas.
+    // With `colorise` the texture only contributes alpha and the vertex colour
+    // becomes the glyph colour - that is how RenderWare draws font glyphs
+    // (texture "font2" + mask "font2m", colour from the vertex).
+    void DrawSpriteUV(const RwTexture& tex, const CRect& rect,
+                      float u0, float v0, float u1, float v1, CRGBA tint,
+                      bool colorise = false);
+
 private:
     void BlendPixel(int x, int y, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
 

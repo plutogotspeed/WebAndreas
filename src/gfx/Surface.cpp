@@ -47,6 +47,14 @@ void Surface::FillRect(const CRect& rect, CRGBA colour) {
 }
 
 void Surface::DrawSprite(const RwTexture& tex, const CRect& rect, CRGBA tint) {
+    DrawSpriteUV(tex, rect, 0.0f, 0.0f, 1.0f, 1.0f, tint);
+}
+
+// Sub-rect version: the UV rect is normalized, sampling is bilinear and clamped
+// exactly like rwTEXTUREADDRESSCLAMP + rwFILTERLINEAR.
+void Surface::DrawSpriteUV(const RwTexture& tex, const CRect& rect,
+                           float u0n, float v0n, float u1n, float v1n, CRGBA tint,
+                           bool colorise) {
     if (!tex.valid || tex.width == 0 || tex.height == 0) return;
 
     const int x0 = std::clamp(int(std::floor(rect.left)), 0, m_Width);
@@ -57,13 +65,15 @@ void Surface::DrawSprite(const RwTexture& tex, const CRect& rect, CRGBA tint) {
     const float rectW = rect.right - rect.left;
     const float rectH = rect.bottom - rect.top;
     if (rectW <= 0.0f || rectH <= 0.0f) return;
+    if (u1n < u0n || v1n < v0n) return;
 
     const int tw = int(tex.width);
     const int th = int(tex.height);
 
     for (int y = y0; y < y1; y++) {
         // RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, rwFILTERLINEAR)
-        const float v = ((float(y) + 0.5f - rect.top) / rectH) * float(th) - 0.5f;
+        const float tv  = (float(y) + 0.5f - rect.top) / rectH;
+        const float v   = (v0n + (v1n - v0n) * tv) * float(th) - 0.5f;
         int v0 = int(std::floor(v));
         const float fv = v - float(v0);
         int v1 = v0 + 1;
@@ -71,7 +81,8 @@ void Surface::DrawSprite(const RwTexture& tex, const CRect& rect, CRGBA tint) {
         v1 = std::clamp(v1, 0, th - 1);
 
         for (int x = x0; x < x1; x++) {
-            const float u = ((float(x) + 0.5f - rect.left) / rectW) * float(tw) - 0.5f;
+            const float tu = (float(x) + 0.5f - rect.left) / rectW;
+            const float u  = (u0n + (u1n - u0n) * tu) * float(tw) - 0.5f;
             int u0 = int(std::floor(u));
             const float fu = u - float(u0);
             int u1 = u0 + 1;
@@ -89,11 +100,15 @@ void Surface::DrawSprite(const RwTexture& tex, const CRect& rect, CRGBA tint) {
                 return top + (bot - top) * fv;
             };
 
-            const uint8_t r = uint8_t(std::clamp(lerp4(0), 0.0f, 255.0f));
-            const uint8_t g = uint8_t(std::clamp(lerp4(1), 0.0f, 255.0f));
-            const uint8_t b = uint8_t(std::clamp(lerp4(2), 0.0f, 255.0f));
+            uint8_t r = uint8_t(std::clamp(lerp4(0), 0.0f, 255.0f));
+            uint8_t g = uint8_t(std::clamp(lerp4(1), 0.0f, 255.0f));
+            uint8_t b = uint8_t(std::clamp(lerp4(2), 0.0f, 255.0f));
             const float aF = lerp4(3) * (float(tint.a) / 255.0f);
             const uint8_t a = uint8_t(std::clamp(aF, 0.0f, 255.0f));
+
+            if (colorise) {
+                r = tint.r; g = tint.g; b = tint.b;
+            }
 
             BlendPixel(x, y, r, g, b, a);
         }
