@@ -1,7 +1,7 @@
 # WebAndreas
 Web Port of the original San Andreas
 ## What is this for?
-This project is an attempt at porting San Andreas to web through AI Development.
+This project is an attempt at porting San Andreas to web through AI Development. We will take advantage of WASM to create a working port.
 ## Progress
 - Loading Screen - No
 - 3D Game Rendering - No
