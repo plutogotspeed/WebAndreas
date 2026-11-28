@@ -1,4 +1,4 @@
-<img width="277" height="61" alt="Mask group" src="https://github.com/user-attachments/assets/36bcdb97-6ec4-421e-8ceb-93b396ab2adb" /> \n
+<img width="277" height="61" alt="Mask group" src="https://github.com/user-attachments/assets/36bcdb97-6ec4-421e-8ceb-93b396ab2adb" /> 
 ## WebAndreas
 Web Port of the original San Andreas
 
