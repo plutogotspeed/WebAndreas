@@ -11,8 +11,8 @@ This project is an attempt at porting *San Andreas* to the web using AI-assisted
 | :--- | :---: |
 | Loading Screen | Yes |
 | Main Menu | Yes |
-| RenderWare 3D Game Rendering | No |
-| Shaders | No |
+| RenderWare 3D Game Rendering | Mostly |
+| Shaders | Mostly |
 | Story | No |
 
 ## Credits
