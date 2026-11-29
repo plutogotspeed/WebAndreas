@@ -3,6 +3,10 @@
 ## WebAndreas
 A web port of the original *Grand Theft Auto: San Andreas*.
 
+## Previews (Current progress)
+<img width="1636" height="1209" alt="image" src="https://github.com/user-attachments/assets/4c08ab1c-e9ae-4905-a5e7-cc47a67ca708" />
+
+
 ## What is this for?
 This project is an attempt at porting *San Andreas* to the web using AI-assisted development and WebAssembly (WASM) via a translation layer.
 
