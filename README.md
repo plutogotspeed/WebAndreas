@@ -16,6 +16,8 @@ This project is an attempt at porting *San Andreas* to the web using AI-assisted
 | Story | No |
 
 ## Previews (Current efforts)
+<img width="1660" height="1250" alt="image" src="https://github.com/user-attachments/assets/b7ac639c-b3e9-4769-ada9-2469b682fe8e" />
+<img width="2559" height="1346" alt="image" src="https://github.com/user-attachments/assets/00b59ae4-5fa1-4bbd-a160-b8ab146dd9e3" />
 <img width="925" height="654" alt="image" src="https://github.com/user-attachments/assets/5847bb9a-e360-491c-b799-869f9cc164d0" />
 
 ## Credits
