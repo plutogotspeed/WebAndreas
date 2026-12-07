@@ -1,4 +1,5 @@
 <img width="277" height="61" alt="image" src="https://github.com/user-attachments/assets/b50f4f74-1fc0-4f52-ab53-9a381b64bde8" />
+
 # WebAndreas
 
 A web port of the original **Grand Theft Auto: San Andreas**, built from the decompiled PC source and compiled to WebAssembly.
