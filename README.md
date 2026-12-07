@@ -4,6 +4,7 @@
 
 **Play in browser without hastle here - https://webandreas.pages.dev**
 
+## About
 A web port of the original **Grand Theft Auto: San Andreas**, built from the decompiled PC source and compiled to WebAssembly.
 
 This repository contains **source code and tooling only**. It does **not** contain the game's assets, the compiled `.wasm`, the generated chunk archive, or any prebuilt site. You must supply your own legally owned copy of *GTA: San Andreas* and build the port yourself.
