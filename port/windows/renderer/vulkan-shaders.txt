@@ -1,0 +1,9 @@
+# Shader flag sets the Windows exe's Vulkan renderer has SPIR-V for besides tools/vkspirv.py's reachable() (#4728): sets
+# a run met that the model of what the port can ask for lacks. vkspirv.py compiles each, widened by its expand() (with
+# and without fog and the alpha test, lit ones under 0 to 7 directional lights), into the table the renderer looks its
+# shaders up in. One hexadecimal set a line (rq/RQShader.h's SHADERFLAG_*), as $GTASA_PORT_VULKAN_SHADER_LOG and the
+# cache folder's vulkan/missing-shaders.txt write them; `vkspirv.py --merge LOG` adds a log's new ones at the end. A set
+# added here is a gap in reachable(): fix the model too.
+#
+# Empty since #4728: the 80 sets rv7 recorded on 2026-12-01 (#4724: side-by-side.py's six scenes, a free run, the
+# clang-built exe's misses under wine) are all in reachable().

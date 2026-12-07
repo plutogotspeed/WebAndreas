@@ -1,0 +1,10 @@
+--- a/png.h
++++ b/png.h
+@@ -303,6 +303,7 @@
+ 
+ /* include all user configurable info, including optional assembler routines */
+ #include "pngconf.h"
++#include "pngrwreal.h"	/* RenderWare's change: its float to int conversion */
+ 
+ /* Inhibit C++ name-mangling for libpng functions but not for system calls. */
+ #ifdef __cplusplus

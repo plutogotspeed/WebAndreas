@@ -1,0 +1,158 @@
+# Running WebAndreas
+
+There are two supported ways to run the port:
+
+1. **Direct folder mode** — the server reads the original game files in place. Best for development.
+2. **Packet/static mode** — a chunked site is generated from the game folder and served by a tiny static server. Best for hosting.
+
+Neither mode copies game data into this repository.
+
+## Direct folder mode
+
+### Put the game files somewhere
+
+Use an original PC *GTA: San Andreas* installation. The folder should contain:
+
+```text
+data/
+models/
+text/
+audio/
+...
+```
+
+For local convenience:
+
+```text
+webandreas/
+  game/
+    data/
+    models/
+    text/
+    audio/
+```
+
+`game/` is gitignored.
+
+### Start the server
+
+With `game/` at the repository root:
+
+```bash
+node server.mjs
+```
+
+Or pass an existing installation:
+
+```bash
+node server.mjs --game "C:\Program Files (x86)\Rockstar Games\GTA San Andreas"
+```
+
+Options:
+
+```text
+--game <folder>   game folder (default: ./game)
+--port <n>        HTTP port (default: 8080)
+--build <folder>  wasm build (default: ./build/web-browser)
+--requests        log every HTTP request
+```
+
+Open <http://localhost:8080>.
+
+The launcher starts `port/web/server.js`, which:
+
+- walks the game folder and builds an in-memory manifest
+- serves `port/web/www` as the page
+- serves `build/web-browser/gta_sa.js` and `gta_sa.wasm`
+- serves game files with HTTP Range support
+- sends `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp`
+
+Those two headers are required. Without them the page is not cross-origin isolated, `SharedArrayBuffer` is unavailable, and the worker/audio rings cannot start.
+
+### Custom server / nginx / CDN
+
+A custom host must provide:
+
+1. `COOP: same-origin` and `COEP: require-corp` on the page and worker files.
+2. Range requests for the game folder (or the chunk files).
+3. A `/manifest` response listing the game file names and sizes, exactly as `port/web/server.js` does. See `port/web/server.js` for the JSON shape.
+
+If you cannot provide Range requests, use packet mode instead.
+
+## Packet/static mode
+
+Build the wasm first, then:
+
+```bash
+node tools/pack-game.mjs --game "D:\Games\GTA San Andreas" --out build/webandreas
+```
+
+The output folder contains:
+
+- the page and worker scripts
+- `gta_sa.js` / `gta_sa.wasm`
+- `manifest.json`
+- `chunks/NNNNNN.bin`
+- `static-server.js`
+
+Serve it locally:
+
+```bash
+node build/webandreas/static-server.js --port 8100
+```
+
+Or:
+
+```bash
+node server.mjs --static build/webandreas --port 8100
+```
+
+Open <http://localhost:8100>.
+
+Any static host works if it sends COOP/COEP. The generated folder is gitignored; do not publish it from this repository.
+
+## Controls
+
+- Keyboard and mouse follow the PC game's default bindings.
+- Click the game view once to focus it and start audio.
+- While playing, the game requests Pointer Lock and hides the cursor so mouse look is relative and unrestricted. Press `Esc` to release it, then click the canvas to lock it again.
+- Menus release the pointer so the cursor can select items.
+- Gamepads are supported through the browser Gamepad API.
+- Touch controls appear automatically on touch devices; `?touch=1` and `?touch=0` force them on or off.
+
+## URL options
+
+| Option | Effect |
+| :--- | :--- |
+| `?play=1` | Start directly into the game instead of the main menu |
+| `?skipcutscenes=1` | Skip the introduction |
+| `?res=1280x720` | Set the render size |
+| `?trace=1` | Enable port tracing (costs GPU readbacks) |
+| `?present=0` | Skip presenting frames, for measuring render cost |
+| `?fast=1` | Trade the per-frame GPU sync for throughput |
+| `?touch=1` / `?touch=0` | Force touch controls on/off |
+| `?debug=1` | Show the debug diagnostic view |
+| `?preload=all` | Preload the entire packet archive before starting |
+| `?warm=0` | Disable the background cache warmup (packet mode) |
+
+## Common problems
+
+### `server: no game folder`
+
+The repository has no assets. Put your game files in `game/` or pass `--game`.
+
+### `server: no browser build`
+
+Run the Emscripten build first: [BUILDING.md](BUILDING.md).
+
+### The page loads but the game never starts
+
+- Check the browser console.
+- Confirm the page is served over HTTP(S), not `file://`.
+- Confirm COOP/COEP are present.
+- Confirm the game folder has `data/gta.dat`.
+
+### Mouse look does not work
+
+Click the game canvas once. Browsers only grant Pointer Lock from a user gesture. If you pressed `Esc`, click again.

@@ -1,0 +1,34 @@
+# ThreadSanitizer suppressions for the Linux port's -DGTASA_PORT_TSAN=ON build (docs/linux-port.md#sanitizers), from
+# tsanA's runs (#4427): 68 missions x 300 s with cutscenes skipped and played, free roam with radio retunes, user
+# tracks and save/load. Each entry was looked at and is one of:
+# (a) benign by design: a value polled across threads, where a stale read only delays;
+# (c) not a race: synchronised where ThreadSanitizer can't see it.
+# Races that can change behaviour are fixed, not listed here.
+
+# (c) OpenAL Soft is built without ThreadSanitizer, so the atomics and fences its mixer thread synchronises with aren't
+# seen: its mixer's memcpy/memset on the game's buffers, Efx/EAXDirectSoundCreate8's setup, and the buffer callback
+# against ~Buffer/Release (alSourceStop and alDeleteSources wait for the mixer; audA's ASan runs freed 217,000 sources
+# with none used after free)
+called_from_lib:libopenal.so.1
+race:libopenal.so.1
+
+# (a) CAEStreamThread's status getters: single words the stream thread rewrites each pass (Service), read by the
+# game's thread each frame; a stale one is one pass (5 ms) old
+race:CAEStreamThread::GetTrackLengthMs
+race:CAEStreamThread::GetPlayingTrackID
+race:CAEStreamThread::GetActiveTrackID
+# (a) StopTrack's flag, taken by the stream thread's next pass
+race:CAEStreamThread::StopTrack
+
+# (a) the audio clock's frequency and start, set on the game's thread after the fade thread has started; until then
+# GetCurrentTimeInMilliseconds gives 0 (no frequency), and no fade is requested before
+race:CAEAudioUtility::StaticInitialise
+race:QueryPerformanceFrequency
+
+# (a) the port's DirectSound buffer volume and status words: each call's own last-writer-wins, as DirectSound's
+race:(anonymous namespace)::Buffer::GetVolume
+race:(anonymous namespace)::Buffer::GetStatus
+
+# (a) g_numSoundChannelsUsed: a count of channels in use that the fade thread and the channels change on their own
+# threads and nothing reads
+race:g_numSoundChannelsUsed

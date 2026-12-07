@@ -1,29 +1,217 @@
-<img width="277" height="61" alt="Mask group" src="https://github.com/user-attachments/assets/36bcdb97-6ec4-421e-8ceb-93b396ab2adb" />
+# WebAndreas
 
-## WebAndreas
-A web port of the original *Grand Theft Auto: San Andreas*.
+A web port of the original **Grand Theft Auto: San Andreas**, built from the decompiled PC source and compiled to WebAssembly.
+
+This repository contains **source code and tooling only**. It does **not** contain the game's assets, the compiled `.wasm`, the generated chunk archive, or any prebuilt site. You must supply your own legally owned copy of *GTA: San Andreas* and build the port yourself.
+
+> **You must own a legitimate copy of Grand Theft Auto: San Andreas.** No game files are distributed here. The build reads the files from the folder you provide, or from a packet/chunk archive that you generate locally.
 
 ## What is this for?
-This project is an attempt at porting *San Andreas* to the web using AI-assisted development and WebAssembly (WASM) via a translation layer.
 
-## Progress
+WebAndreas is an attempt at porting *San Andreas* to the web using AI-assisted development and WebAssembly through a translation layer. The game's decompiled source is compiled with Emscripten; the original RenderWare rendering path is translated to WebGL 2; the front end, story, audio, input, and save system run in a Web Worker.
+
+The goal is a browser version that behaves like the PC game rather than a remake: the original code, original data, original missions, original rendering flow.
+
+## Status
+
 | Feature | Status |
 | :--- | :---: |
 | Loading Screen | Yes |
 | Main Menu | Yes |
-| RenderWare 3D Game Rendering | Mostly |
-| Shaders | Mostly |
-| Story | No |
+| RenderWare 3D Game Rendering | Yes |
+| Shaders | Yes |
+| World Streaming | Yes |
+| Story & Missions | Yes — full playable |
+| Cutscenes | Yes |
+| Audio | Yes |
+| Input & Controls | Yes |
+| Save / Load | Yes |
+| Player & NPC Shadows | Yes |
 
-## Previews (Current efforts)
-<img width="1660" height="1250" alt="image" src="https://github.com/user-attachments/assets/b7ac639c-b3e9-4769-ada9-2469b682fe8e" />
-<img width="2559" height="1346" alt="image" src="https://github.com/user-attachments/assets/00b59ae4-5fa1-4bbd-a160-b8ab146dd9e3" />
-<img width="925" height="654" alt="image" src="https://github.com/user-attachments/assets/5847bb9a-e360-491c-b799-869f9cc164d0" />
+## How it works
+
+WebAndreas is split into four layers:
+
+1. **`src/` — the decompiled game**
+   The original *San Andreas* game code, RenderWare, and the game's third-party libraries. It is compiled unchanged for the web target.
+
+2. **`port/linux/` — the POSIX platform layer**
+   The Linux port's platform code supplies file access, timing, threads, input, audio, and the renderer glue. The web build reuses this layer with browser-specific implementations.
+
+3. **`port/web/` — the Emscripten/web layer**
+   - `window_webgl.cpp` creates the WebGL 2 context, presents frames, and runs the browser window/input loop.
+   - `www/` contains the page, the worker boot scripts, the chunk file system, the service worker, and the Web Audio mixer.
+   - `server.js` serves a local game folder directly for development.
+   - `make-static.js` turns a game folder plus the wasm build into a chunked static site.
+   - `static-server.js` serves that generated site locally.
+
+4. **`port/linux/renderer/` — RWMBR**
+   RenderWare's mobile/ES renderer, adapted to run on WebGL 2: render targets, shaders, texture formats, client arrays, skinning, shadows, and the frame queue.
+
+At runtime:
+
+- The page starts a **Web Worker** containing the wasm module and WebGL 2 context.
+- Game files are read through a **service worker** and **chunk file system** (`chunkfs.js`), so the 4+ GB of assets are streamed and cached instead of loaded at once.
+- Finished frames are transferred to the page as `ImageBitmap`s.
+- Input is written into a `SharedArrayBuffer` ring that the game polls each frame.
+- Audio is mixed by the game into another shared ring and played by an `AudioWorklet`.
+
+## Streaming and performance
+
+The game reads files synchronously, so the web layer hides network latency instead of changing the game's file API:
+
+- **Packet mode** keeps a 32-chunk prefetch window, four prefetches in flight, and a 256 MB chunk cache in `chunkfs.js`.
+- **Direct folder mode** keeps eight 512 KB Range chunks ahead, two requests in flight, and a 64 MB cache in `httpfs.js`.
+- After boot, the loader quietly warms the service-worker cache with `data/`, `text/`, small models, and the first 16 MB of the main IMGs. It runs one chunk at a time, starting 2.5 seconds after the game starts, so the splash screens are never blocked.
+- The audio ring is 32,768 frames (~680 ms), with a 16,384-frame mixer target (~340 ms) and 4,096-frame mix slices. That absorbs frame-time spikes while a streamed chunk is fetched.
+- The original logo movie is not played. The game goes straight into its real EAX, NVIDIA, title, and loading splashes.
+
+## Mouse capture
+
+In gameplay the game requests **Pointer Lock**. Click the game view once after it starts; the cursor hides and mouse movement becomes relative, so the camera can be moved freely. Press `Esc` to release the pointer, then click the canvas again to re-capture it. Menus release the pointer so the normal cursor works.
+
+## Requirements
+
+### To run a prebuilt copy
+- Node.js 18 or newer
+- A modern browser with WebGL 2 and `SharedArrayBuffer` support
+- The original PC *GTA: San Andreas* files (a 1.0 installation is expected)
+
+### To build from source
+- Emscripten SDK (emsdk)
+- CMake 3.20+
+- Ninja
+- Python 3
+- Node.js 18+
+- A legally owned *GTA: San Andreas* PC installation
+
+## Quick start
+
+### 1. Get the game files
+
+Copy your *GTA: San Andreas* installation into a folder named `game/` in the project root:
+
+```text
+webandreas/
+  game/
+    data/
+    models/
+    text/
+    audio/
+    ...
+```
+
+Or keep the install where it is and pass its path to the server.
+
+Do **not** commit this folder. It is ignored by `.gitignore`.
+
+### 2. Build the WebAssembly module
+
+Linux/macOS:
+
+```bash
+source /path/to/emsdk/emsdk_env.sh
+emcmake cmake -S port/web -B build/web-browser -G Ninja \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DGTASA_WEB_BROWSER=ON
+cmake --build build/web-browser
+```
+
+Windows (PowerShell or `cmd`):
+
+```bat
+C:\path\to\emsdk\emsdk_env.bat
+emcmake cmake -S port/web -B build\web-browser -G Ninja ^
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo ^
+  -DGTASA_WEB_BROWSER=ON
+cmake --build build\web-browser
+```
+
+The output is `build/web-browser/gta_sa.js` and `build/web-browser/gta_sa.wasm`.
+
+### 3. Run it
+
+With `game/` in the project root:
+
+```bash
+node server.mjs
+```
+
+Or point at an existing installation:
+
+```bash
+node server.mjs --game "C:\Program Files (x86)\Rockstar Games\GTA San Andreas"
+```
+
+Open **http://localhost:8080**.
+
+The server sets the two headers the browser requires for `SharedArrayBuffer`:
+
+```text
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+Without those headers the game cannot create its worker/audio rings.
+
+## Two ways to serve the game
+
+### Direct folder mode (recommended for development)
+
+```bash
+node server.mjs --game "D:\Games\GTA San Andreas" --port 8080
+```
+
+The Node server walks the game folder, exposes a manifest, and serves the files as HTTP Range requests. Nothing is copied or packed; the build reads the original files directly.
+
+### Packet/static mode (recommended for hosting)
+
+The static build concatenates the game folder into ordered chunks and generates a small manifest. It can be hosted by any static host that sends COOP/COEP.
+
+```bash
+node tools/pack-game.mjs --game "D:\Games\GTA San Andreas" --out build/webandreas
+node build/webandreas/static-server.js --port 8100
+```
+
+Open **http://localhost:8100**.
+
+The generated `build/webandreas/` folder contains the game data and must **not** be committed to Git. See [docs/PACKAGING.md](docs/PACKAGING.md) for the chunk format and hosting notes.
+
+## Repository layout
+
+```text
+src/                 decompiled game, RenderWare, third-party game libraries
+port/linux/          POSIX platform layer, renderer, audio, input, stubs
+port/web/            Emscripten build, page, worker boot, chunk FS, service worker
+thirdparty/          game's bundled third-party source libraries
+tools/               source-tree helper scripts
+docs/                build, run, packing, and architecture documentation
+server.mjs           local direct-folder server launcher
+tools/pack-game.mjs  generate a chunked static site from your game folder
+```
+
+## Documentation
+
+- [Building](docs/BUILDING.md) — Emscripten setup, build options, troubleshooting
+- [Running](docs/RUNNING.md) — direct folder mode, ports, headers, controls
+- [Packaging](docs/PACKAGING.md) — chunk format, static hosting, what must stay out of Git
+- [Streaming & performance](docs/PERFORMANCE.md) — read-ahead, cache sizing, audio buffering
+- [Architecture](docs/ARCHITECTURE.md) — worker, chunk FS, renderer, audio, input, save system
+
+## No binaries in this repository
+
+The repository intentionally excludes:
+
+- `build/` and all compiled `.wasm`/generated JavaScript
+- `deps/` SDKs
+- game files (`*.img`, `*.txd`, `*.dff`, `*.ipl`, `*.ide`, `*.dat`, audio, video, saves)
+- generated chunk archives and `manifest.json`
+- local caches, logs, and save files
+
+`.gitignore` enforces this. If you fork or mirror the project, keep the same rule: distribute source, not the game or its compiled assets.
 
 ## Credits
-* [gta-reversed](https://github.com/gta-reversed/gta-reversed) — Reversed *San Andreas* reference and research.
 
-## How to run?
-```bash
-cd <project-path>
-node server.mjs
+- [Almamu/gtasa-android-matching](https://github.com/Almamu/gtasa-android-matching) — decompiled source and RenderWare matching work this port builds on.
+
+*Grand Theft Auto: San Andreas* and all related assets are property of Rockstar Games. This project is a technical port and is not affiliated with or endorsed by Rockstar Games.

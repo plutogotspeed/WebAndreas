@@ -1,0 +1,7 @@
+# Vendored third-party files are kept byte for byte upstream's (docs/third-party.md, tools/vendor-thirdparty.py):
+# no line-ending conversion on checkout, on Windows either
+thirdparty/** -text
+# the IDE projects are written with CRLF, as Visual Studio has them (tools/gen-ide.py): kept byte for byte too
+ide/** -text
+# shell scripts run by bash, on Windows too (MSYS2, Git Bash), which a CRLF checkout (core.autocrlf) breaks
+*.sh text eol=lf

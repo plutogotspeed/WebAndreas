@@ -1,0 +1,34 @@
+--- a/pngset.c
++++ b/pngset.c
+@@ -49,14 +49,14 @@
+    info_ptr->x_blue  = (float)blue_x;
+    info_ptr->y_blue  = (float)blue_y;
+ #ifdef PNG_FIXED_POINT_SUPPORTED
+-   info_ptr->int_x_white = (png_fixed_point)(white_x*100000.+0.5);
+-   info_ptr->int_y_white = (png_fixed_point)(white_y*100000.+0.5);
+-   info_ptr->int_x_red   = (png_fixed_point)(red_x*100000.+0.5);
+-   info_ptr->int_y_red   = (png_fixed_point)(red_y*100000.+0.5);
+-   info_ptr->int_x_green = (png_fixed_point)(green_x*100000.+0.5);
+-   info_ptr->int_y_green = (png_fixed_point)(green_y*100000.+0.5);
+-   info_ptr->int_x_blue  = (png_fixed_point)(blue_x*100000.+0.5);
+-   info_ptr->int_y_blue  = (png_fixed_point)(blue_y*100000.+0.5);
++   info_ptr->int_x_white = (png_fixed_point)int32fromreal(white_x*100000.+0.5);
++   info_ptr->int_y_white = (png_fixed_point)int32fromreal(white_y*100000.+0.5);
++   info_ptr->int_x_red   = (png_fixed_point)int32fromreal(red_x*100000.+0.5);
++   info_ptr->int_y_red   = (png_fixed_point)int32fromreal(red_y*100000.+0.5);
++   info_ptr->int_x_green = (png_fixed_point)int32fromreal(green_x*100000.+0.5);
++   info_ptr->int_y_green = (png_fixed_point)int32fromreal(green_y*100000.+0.5);
++   info_ptr->int_x_blue  = (png_fixed_point)int32fromreal(blue_x*100000.+0.5);
++   info_ptr->int_y_blue  = (png_fixed_point)int32fromreal(blue_y*100000.+0.5);
+ #endif
+    info_ptr->valid |= PNG_INFO_cHRM;
+ }
+@@ -106,7 +106,7 @@
+ 
+    info_ptr->gamma = (float)file_gamma;
+ #ifdef PNG_FIXED_POINT_SUPPORTED
+-   info_ptr->int_gamma = (int)(file_gamma*100000.+.5);
++   info_ptr->int_gamma = (int)int32fromreal(file_gamma*100000.+.5);
+ #endif
+    info_ptr->valid |= PNG_INFO_gAMA;
+    if(file_gamma == 0.0)

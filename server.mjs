@@ -1,95 +1,104 @@
-// Dev server for the SA web port.
-//
-// Serves this folder as the web app and exposes *your own* game assets read-only
-// under /game/... so the port parses the genuine RenderWare files instead of
-// shipping copies of them.
-//
-// The folder does not have to live inside the game installation:
-//   node server.mjs                              # game = parent folder of this repo
-//   SA_GAME_DIR=/path/to/GTA\ San\ Andreas node server.mjs
-import { createServer } from 'node:http';
-import { createReadStream, promises as fs } from 'node:fs';
+#!/usr/bin/env node
+/*
+ * WebAndreas local launcher.
+ *
+ *   node server.mjs
+ *   node server.mjs --game "C:\Games\GTA San Andreas" --port 8080
+ *   node server.mjs --static build/webandreas --port 8100
+ *
+ * Direct mode serves the game folder as-is (Range requests + a manifest). Static mode serves a chunked site produced by
+ * tools/pack-game.mjs. Nothing is copied or uploaded by this script.
+ */
+import { spawn } from 'node:child_process';
+import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-// The repo root *is* the web app: index.html sits next to this file.
-const WEB_ROOT = __dirname;
-// SA_GAME_DIR wins, so the repo can sit anywhere (e.g. cloned from GitHub).
-const GAME_ROOT = path.resolve(process.env.SA_GAME_DIR || path.join(__dirname, '..'));
+const root = path.dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
 
-// Own env names: a generic PORT/HOST in the shell must not silently change the bind.
-const PORT = Number(process.env.SA_PORT || 8080);
-const HOST = process.env.SA_HOST || '127.0.0.1';
+let gameFolder = process.env.GAME_DIR || null;
+let port = '8080';
+let buildFolder = path.join(root, 'build', 'web-browser');
+let staticFolder = null;
+let requests = false;
+let help = false;
 
-// Only these game files may be read by the browser, and never anything else
-// from the installation directory.
-const GAME_ASSET_PATHS = [
-    /^models\/txd\/[\w.-]+\.txd$/i, // LOADSCS.txd, fronten1.txd
-    /^models\/[\w.-]+\.txd$/i,      // fonts.txd
-    /^text\/[\w.-]+\.gxt$/i,        // american.gxt
-    /^data\/[\w.-]+\.dat$/i,        // fonts.dat
-];
-
-const MIME = {
-    '.html': 'text/html; charset=utf-8',
-    '.js': 'text/javascript; charset=utf-8',
-    '.mjs': 'text/javascript; charset=utf-8',
-    '.css': 'text/css; charset=utf-8',
-    '.wasm': 'application/wasm',
-    '.txd': 'application/octet-stream',
-    '.json': 'application/json',
-};
-
-function sendFile(res, filePath, { cache = false } = {}) {
-    const type = MIME[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream';
-    return fs.stat(filePath).then((st) => {
-        res.writeHead(200, {
-            'Content-Type': type,
-            'Content-Length': st.size,
-            'Cache-Control': cache ? 'public, max-age=3600' : 'no-store',
-        });
-        createReadStream(filePath).pipe(res);
-    }).catch(() => {
-        res.writeHead(404, { 'Content-Type': 'text/plain' });
-        res.end('not found');
-    });
+for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--game' && i + 1 < args.length) gameFolder = path.resolve(args[++i]);
+    else if (arg === '--port' && i + 1 < args.length) port = args[++i];
+    else if (arg === '--build' && i + 1 < args.length) buildFolder = path.resolve(args[++i]);
+    else if (arg === '--static' && i + 1 < args.length) staticFolder = path.resolve(args[++i]);
+    else if (arg === '--requests') requests = true;
+    else if (arg === '--help' || arg === '-h') help = true;
+    else if (!arg.startsWith('--') && !gameFolder) gameFolder = path.resolve(arg);
+    else {
+        console.error(`server: unexpected argument: ${arg}`);
+        help = true;
+    }
 }
 
-const server = createServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
-    const pathname = decodeURIComponent(url.pathname);
+function usage() {
+    console.log(`WebAndreas launcher
 
-    if (pathname.startsWith('/game/')) {
-        const rel = pathname.slice('/game/'.length);
-        if (!GAME_ASSET_PATHS.some((re) => re.test(rel))) {
-            res.writeHead(403).end('forbidden');
-            return;
-        }
-        const target = path.join(GAME_ROOT, rel);
-        // Guard against traversal after normalisation.
-        if (!target.startsWith(GAME_ROOT + path.sep)) {
-            res.writeHead(403).end('forbidden');
-            return;
-        }
-        await sendFile(res, target, { cache: true });
-        return;
+Usage:
+  node server.mjs [--game <folder>] [--port 8080]
+  node server.mjs --static <site folder> [--port 8100]
+
+Direct mode:
+  --game <folder>   Original GTA: San Andreas folder. Defaults to ./game.
+  --build <folder>  WebAssembly build. Defaults to ./build/web-browser.
+  --port <n>        HTTP port. Defaults to 8080.
+  --requests        Log each HTTP request.
+
+Static mode:
+  --static <folder> A chunked site made by tools/pack-game.mjs. The folder must contain static-server.js.
+
+The browser needs COOP/COEP; both bundled servers send them.`);
+}
+
+if (help) {
+    usage();
+    process.exit(help ? 2 : 0);
+}
+
+if (staticFolder) {
+    const server = path.join(staticFolder, 'static-server.js');
+    if (!existsSync(server)) {
+        console.error(`server: ${server} not found. Build the packet site with:`);
+        console.error('  node tools/pack-game.mjs --game "<game folder>" --out build/webandreas');
+        process.exit(2);
+    }
+    const child = spawn(process.execPath, [server, '--port', port], {stdio: 'inherit', cwd: staticFolder});
+    child.on('exit', (code) => process.exit(code ?? 1));
+} else {
+    if (!gameFolder) {
+        const local = path.join(root, 'game');
+        if (existsSync(local) && statSync(local).isDirectory()) gameFolder = local;
+    }
+    if (!gameFolder || !existsSync(gameFolder) || !statSync(gameFolder).isDirectory()) {
+        console.error('server: no game folder. Put the original GTA: San Andreas files in ./game, or pass --game.');
+        console.error('        The repository does not include game assets.');
+        usage();
+        process.exit(2);
     }
 
-    const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-    // Never serve the build toolchain, dev artefacts or dotfiles.
-    if (rel.split('/').some((part) => part.startsWith('.')) || /^(src|tools|test-out)\//.test(rel)) {
-        res.writeHead(404).end('not found');
-        return;
+    const wasm = path.join(buildFolder, 'gta_sa.wasm');
+    const module = path.join(buildFolder, 'gta_sa.js');
+    if (!existsSync(wasm) || !existsSync(module)) {
+        console.error(`server: no browser build in ${buildFolder}`);
+        console.error('        Build it first: docs/BUILDING.md');
+        process.exit(2);
     }
-    const target = path.join(WEB_ROOT, rel);
-    if (!target.startsWith(WEB_ROOT + path.sep) && target !== WEB_ROOT) {
-        res.writeHead(403).end('forbidden');
-        return;
-    }
-    await sendFile(res, target);
-});
 
-server.listen(PORT, HOST, () => {
-    console.log(`SA web port on http://${HOST}:${PORT}  (game assets from ${GAME_ROOT})`);
-});
+    const serverArgs = [
+        path.join(root, 'port', 'web', 'server.js'),
+        gameFolder,
+        '--port', port,
+        '--build', buildFolder,
+    ];
+    if (requests) serverArgs.push('--requests');
+    const child = spawn(process.execPath, serverArgs, {stdio: 'inherit'});
+    child.on('exit', (code) => process.exit(code ?? 1));
+}
