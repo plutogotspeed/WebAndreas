@@ -2,7 +2,7 @@
 
 # WebAndreas
 
-Play in browser without hastle here - https://webandreas.pages.dev
+**Play in browser without hastle here - https://webandreas.pages.dev**
 
 A web port of the original **Grand Theft Auto: San Andreas**, built from the decompiled PC source and compiled to WebAssembly.
 
