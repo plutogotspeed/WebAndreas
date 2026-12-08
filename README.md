@@ -177,6 +177,18 @@ Open **http://localhost:8100**.
 
 The generated `build/webandreas/` folder contains the game data and must **not** be committed to Git. See [docs/PACKAGING.md](docs/PACKAGING.md) for the chunk format and hosting notes.
 
+### Eliminating streaming stutter (OPFS)
+
+On supported browsers, the page can install the complete archive into the Origin Private File System once:
+
+```text
+http://localhost:8100/?opfs=1
+```
+
+The first visit downloads the full ~4.7 GB, shows progress, and writes it to a local OPFS file. Later visits detect the installed archive automatically, open a synchronous OPFS handle in the game worker, and read packets directly from local storage. There is no service-worker/network path during gameplay, so packet streaming cannot stall the game.
+
+Use `?install=1` as an alias. The install is opt-in because of its size; without it the game keeps using the current streaming mode.
+
 ## Repository layout
 
 ```text

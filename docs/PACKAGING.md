@@ -78,6 +78,18 @@ node server.mjs --static build/webandreas --port 8100
 
 The static server sends the required COOP/COEP headers.
 
+## OPFS installation
+
+For local, stutter-free reads after the first download:
+
+```text
+http://localhost:8100/?opfs=1
+```
+
+The page downloads every chunk once into the Origin Private File System. The game worker then opens a `FileSystemSyncAccessHandle` and reads the archive synchronously from local storage. Later visits reuse the archive automatically. The install is opt-in because it is about the size of the game folder.
+
+If OPFS is unavailable or the install fails, the page falls back to chunk streaming.
+
 ## Hosting
 
 Any static host can serve the folder if it sends:

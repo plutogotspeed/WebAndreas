@@ -26,6 +26,10 @@ The direct server answers HTTP Range requests. `httpfs.js`:
 
 This mode needs a server with Range support. Packet mode does not.
 
+## OPFS mode
+
+`?opfs=1` (or `?install=1`) downloads the entire chunk archive into one OPFS file. The game worker opens a `FileSystemSyncAccessHandle` and reads that file synchronously; no network, service worker or chunk cache is involved. The first install is large, but later launches are local and have no streaming stalls. Without OPFS, the read-ahead settings above are the fallback.
+
 ## Background warmup
 
 After the worker starts, `loading.js` warms the service-worker cache with:

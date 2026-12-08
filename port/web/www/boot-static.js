@@ -70,7 +70,7 @@
     }
 
     // the page's canvas is the display: the module makes its WebGL 2 context on it
-    function start(canvas, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, userFiles)
+    async function start(canvas, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, userFiles, useOpfs)
     {
         canvas.addEventListener('webglcontextlost', (event) => {
             event.preventDefault();
@@ -83,8 +83,21 @@
 
         try {
             const manifest = fetchManifest();
+            // The optional OPFS archive removes the network from every game read. Opening the synchronous handle must
+            // happen here, in the dedicated worker; the page only installs the archive.
+            let opfsHandle = null;
+            if (useOpfs && navigator.storage && navigator.storage.getDirectory) {
+                try {
+                    const root = await navigator.storage.getDirectory();
+                    const file = await root.getFileHandle('webandreas-archive.bin');
+                    opfsHandle = await file.createSyncAccessHandle();
+                    post({type: 'out', text: 'opfs: using the local game archive'});
+                } catch (error) {
+                    post({type: 'out', text: 'opfs: cannot open the archive; streaming (' + error + ')'});
+                }
+            }
             // the wasm travels as a manifest entry too, so no single static file is larger than a chunk
-            const wasm = chunkfsReadFile(manifest, dataBase, '__gta_sa.wasm__', build);
+            const wasm = chunkfsReadFile(manifest, dataBase, '__gta_sa.wasm__', build, opfsHandle);
             // Emscripten 7's INCOMING_MODULE_JS_API does not include wasmBinary in this build; a blob URL through
             // locateFile feeds it the same bytes without a rebuild.
             const wasmURL = URL.createObjectURL(new Blob([wasm], {type: 'application/wasm'}));
@@ -119,13 +132,19 @@
                     .concat(params.get('trace') === '1' ? ['--trace'] : []),
                 preRun: [function (Module) {
                     mountUserFS(Module, userFiles);
-                    mounted = mountChunkFS(Module.FS, dataRoot, {url: dataBase, manifest: manifest});
+                    mounted = mountChunkFS(Module.FS, dataRoot, {url: dataBase, manifest: manifest, opfsHandle: opfsHandle});
                     post({type: 'mount', files: mounted.files});
                 }],
                 print: say,
                 printErr: say,
-                onExit: (code) => post({type: 'exit', code, stats: mounted, seconds: (Date.now() - began) / 1000}),
-                onAbort: (what) => post({type: 'abort', text: String(what)}),
+                onExit: (code) => {
+                    if (opfsHandle) { try { opfsHandle.close(); } catch (error) {} opfsHandle = null; }
+                    post({type: 'exit', code, stats: mounted, seconds: (Date.now() - began) / 1000});
+                },
+                onAbort: (what) => {
+                    if (opfsHandle) { try { opfsHandle.close(); } catch (error) {} opfsHandle = null; }
+                    post({type: 'abort', text: String(what)});
+                },
             }).catch((error) => post({type: 'error', text: (error && error.stack) || String(error)}));
         } catch (error) {
             post({type: 'error', text: (error && error.stack) || String(error)});
@@ -143,7 +162,8 @@
                 importScripts('gta_sa.js?v=' + encodeURIComponent(build),
                               'chunkfs.js?v=' + encodeURIComponent(build));
                 start(event.data.canvas, event.data.audioRing, event.data.inputRing, event.data.framePixels,
-                      event.data.debugFlag, event.data.vsyncCounter, event.data.savedUser);
+                      event.data.debugFlag, event.data.vsyncCounter, event.data.savedUser, event.data.opfs)
+                    .catch((error) => post({type: 'error', text: (error && error.stack) || String(error)}));
             }
         };
     }

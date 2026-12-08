@@ -871,8 +871,8 @@ async function start()
         }
     };
     debugWrap.style.display = 'none';
-    worker.postMessage({canvas: offscreen, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, savedUser},
-                       [offscreen]);
+    worker.postMessage({canvas: offscreen, audioRing, inputRing, framePixels, debugFlag, vsyncCounter,
+                        opfs: !!window.__webandreasOpfs, savedUser}, [offscreen]);
 }
 
 // The gesture that starts the sound: a Web Audio context has to be made and resumed inside a click (or a key). The

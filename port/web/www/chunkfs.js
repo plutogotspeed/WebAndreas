@@ -46,15 +46,26 @@ function chunkfsFind(manifest, path)
     return null;
 }
 
+function chunkfsReadArchive(handle, offset, size)
+{
+    var out = new Uint8Array(size);
+    var read = handle.read(out, {at: offset});
+    if (read !== size)
+        throw new Error('chunkfs: OPFS archive short read at ' + offset + ' (' + read + '/' + size + ')');
+    return out;
+}
+
 /*
  * Reads a whole file out of the archive without an Emscripten FS.  The boot
  * uses this for the wasm, which has to be in hand before createGTASA runs.
  */
-function chunkfsReadFile(manifest, base, path, version)
+function chunkfsReadFile(manifest, base, path, version, opfsHandle)
 {
     var entry = chunkfsFind(manifest, path);
     if (!entry)
         throw new Error('chunkfs: no such file in the manifest: ' + path);
+    if (opfsHandle)
+        return chunkfsReadArchive(opfsHandle, entry[1], entry[2]);
     var offset = entry[1];
     var size = entry[2];
     var chunkSize = manifest.chunkSize;
@@ -86,6 +97,10 @@ function mountChunkFS(FS, mountpoint, options)
         CHUNKS = 48;
 
     var base = options.url;
+    var opfs = options.opfsHandle || null;
+    var opfsScratch = opfs ? new Uint8Array(options.manifest.chunkSize) : null;
+    var opfsChunkIndex = -1;
+    var opfsChunkLength = 0;
     var stats = {requests: 0, bytes: 0, cacheHits: 0, files: options.manifest.files.length};
 
     var chunks = new Map();
@@ -210,6 +225,17 @@ function mountChunkFS(FS, mountpoint, options)
 
     function chunkAt(index, filePath)
     {
+        if (opfs) {
+            if (opfsChunkIndex !== index) {
+                var read = opfs.read(opfsScratch, {at: index * CHUNK});
+                if (read <= 0)
+                    throw new Error('chunkfs: OPFS archive has no chunk ' + index);
+                opfsChunkIndex = index;
+                opfsChunkLength = read;
+            }
+            stats.cacheHits++;
+            return opfsChunkLength === CHUNK ? opfsScratch : opfsScratch.subarray(0, opfsChunkLength);
+        }
         prefetchAhead(index, filePath);
         var found = chunks.get(index);
         if (found) {

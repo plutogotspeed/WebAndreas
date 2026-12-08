@@ -80,6 +80,9 @@ self.addEventListener('fetch', (event) => {
     const url = new URL(event.request.url);
     if (url.origin !== self.location.origin)
         return;
+    // the one-time OPFS installer downloads the whole archive: do not duplicate 4.7 GB in Cache Storage
+    if (url.searchParams.has('opfsinstall'))
+        return;
     const path = url.pathname;
     if (!path.includes('/chunks/') && !path.endsWith('/manifest.json'))
         return;

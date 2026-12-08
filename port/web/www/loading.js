@@ -19,10 +19,13 @@
     const SW_VERSION = BUILD + '-r2';
     const PRELOAD = new URLSearchParams(location.search).get('preload') || 'core';
     const CONCURRENCY = 6;
+    const OPFS_ARCHIVE = 'webandreas-archive.bin';
+    const OPFS_META = 'webandreas-archive.json';
 
     let overlay, status, bar, count, bytesText, errorBox;
     let preloading = false;
     let preloaded = false;
+    let opfsPrepared = false;
     let cancelled = false;
     let startupManifest = null;
     let startupChunkSize = 0;
@@ -333,6 +336,103 @@
         preloading = false;
     }
 
+    // ---- OPFS packet store ----
+    // The only way to remove network stalls from the game's synchronous reads is to keep the whole archive on local
+    // storage.  On request (?opfs=1) the page downloads every chunk once into an OPFS file; later launches open a
+    // FileSystemSyncAccessHandle in the worker and read that file directly.  If an archive from a previous install is
+    // already valid, it is used automatically even without the query.
+    async function prepareOpfs()
+    {
+        if (opfsPrepared)
+            return;
+        opfsPrepared = true;
+        if (!navigator.storage || !navigator.storage.getDirectory)
+            return;
+        const params = new URLSearchParams(location.search);
+        const requested = params.has('opfs') || params.has('install');
+        let root;
+        try {
+            root = await navigator.storage.getDirectory();
+        } catch (error) {
+            return;
+        }
+
+        let manifest;
+        try {
+            const response = await fetch(new URL('manifest.json?fresh=' + Date.now(), location.href), {cache: 'no-store'});
+            if (!response.ok)
+                return;
+            manifest = await response.json();
+        } catch (error) {
+            return;
+        }
+        const chunkSize = manifest.chunkSize;
+        let maxEnd = 0;
+        for (const entry of manifest.files) {
+            const end = entry[1] + entry[2];
+            if (end > maxEnd)
+                maxEnd = end;
+        }
+        let meta = null;
+        let archiveSize = 0;
+        try {
+            const metaHandle = await root.getFileHandle(OPFS_META);
+            meta = JSON.parse(await (await metaHandle.getFile()).text());
+            const archiveHandle = await root.getFileHandle(OPFS_ARCHIVE);
+            archiveSize = (await archiveHandle.getFile()).size;
+        } catch (error) {}
+
+        if (meta && meta.build === BUILD && meta.chunkSize === chunkSize && meta.size === maxEnd &&
+            archiveSize >= maxEnd) {
+            window.__webandreasOpfs = true;
+            return;
+        }
+        if (!requested || cancelled)
+            return;
+
+        if (navigator.storage.persist) {
+            try { await navigator.storage.persist(); } catch (error) {}
+        }
+        const total = Math.ceil(maxEnd / chunkSize);
+        let done = 0;
+        let bytes = 0;
+        status.textContent = 'Installing the local game archive...';
+        bar.style.width = '0%';
+        try {
+            const archiveHandle = await root.getFileHandle(OPFS_ARCHIVE, {create: true});
+            const writable = await archiveHandle.createWritable();
+            for (let index = 0; index < total; index++) {
+                if (cancelled)
+                    break;
+                const name = String(index).padStart(6, '0') + '.bin';
+                const url = new URL('chunks/' + name, location.href);
+                url.searchParams.set('opfsinstall', '1');
+                const response = await fetch(url);
+                if (!response.ok)
+                    throw new Error('chunk ' + index + ': HTTP ' + response.status);
+                const buffer = await response.arrayBuffer();
+                await writable.write({type: 'write', position: index * chunkSize, data: buffer});
+                done++;
+                bytes += buffer.byteLength;
+                if (done % Math.max(1, Math.floor(total / 200)) === 0 || done === total)
+                    update(done, total, bytes, maxEnd);
+            }
+            await writable.close();
+            if (cancelled)
+                return;
+            const metaHandle = await root.getFileHandle(OPFS_META, {create: true});
+            const metaWritable = await metaHandle.createWritable();
+            await metaWritable.write(JSON.stringify({build: BUILD, chunkSize: chunkSize, size: maxEnd, chunks: total}));
+            await metaWritable.close();
+            window.__webandreasOpfs = true;
+            update(total, total, bytes, maxEnd);
+            add('opfs: local game archive installed');
+        } catch (error) {
+            window.__webandreasOpfs = false;
+            add('opfs: local archive unavailable (' + (error && error.message ? error.message : error) + '); streaming');
+        }
+    }
+
     // After the worker is running, quietly fill the service-worker cache with the files the front end and early game
     // use most. This is deliberately not part of the blocking preload: the splash screens appear immediately, and the
     // warmup runs one chunk at a time behind the game so the synchronous streaming reads find cache hits instead of
@@ -406,6 +506,7 @@
 
     window.startAfterPreload = async function () {
         if (preloaded) {
+            await prepareOpfs();
             if (window.start)
                 window.start();
             else
@@ -416,7 +517,11 @@
         if (preloading)
             return;
         try {
-            await preload();
+            await prepareOpfs();
+            if (cancelled)
+                return;
+            if (!window.__webandreasOpfs)
+                await preload();
             if (cancelled)
                 return;
             status.textContent = 'Ready.';

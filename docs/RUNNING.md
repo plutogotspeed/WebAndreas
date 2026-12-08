@@ -133,8 +133,9 @@ Any static host works if it sends COOP/COEP. The generated folder is gitignored;
 | `?fast=1` | Trade the per-frame GPU sync for throughput |
 | `?touch=1` / `?touch=0` | Force touch controls on/off |
 | `?debug=1` | Show the debug diagnostic view |
-| `?preload=all` | Preload the entire packet archive before starting |
+| `?preload=all` | Preload the entire packet archive into Cache Storage before starting |
 | `?warm=0` | Disable the background cache warmup (packet mode) |
+| `?opfs=1`, `?install=1` | Install the complete archive into OPFS for synchronous local reads |
 
 ## Common problems
 
