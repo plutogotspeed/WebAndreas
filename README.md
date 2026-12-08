@@ -60,11 +60,14 @@ At runtime:
 
 The page opens on a San Andreas-style launcher before the game boots:
 
-- **Aspect ratio:** 16:9, 16:10, 4:3, 21:9 or Fill. The choice sets the canvas's pixel size; the game is letterboxed to it.
+- **Aspect ratio:** 16:9, 16:10, 4:3, 21:9 or Fill. The choice sets the canvas's pixel size; the game fills the screen in that shape without loading at a smaller size.
+- **Resolution:** 480p, 720p (recommended default), 1080p, 1440p or 4K. It is combined with the aspect ratio and capped at 3840×2160.
 - **Assets:** stream (default), download the complete archive to OPFS once, or use the original files from a local `server.js` source server.
 - **Mods:** add loose files, folders, or zip archives. Matching paths are served from a mod overlay instead of the game archive, and new loose files are added to the virtual file system. Mods persist in IndexedDB.
 
 ASI/CLEO plugins and ModLoader cannot run in the wasm build, and files inside an IMG archive need a repacked IMG; the overlay handles whole files and loose paths.
+
+The launcher cross-fades through San Andreas screenshots supplied locally in `port/web/www/launcher/`; those images are deliberately not committed to the source repository (they are game art). Without them the launcher falls back to its CSS skyline.
 
 The old screenshot, replay and build-name overlays are gone. The launcher is the only page chrome; the game view is clean.
 

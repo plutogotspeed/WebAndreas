@@ -22,11 +22,11 @@
     body.game { margin: 0; padding: 0; overflow: hidden; background: #000; }
     body.game > h1, body.game > p.sub, body.game > .status, body.game > #log, body.game > #debugwrap { display: none !important; }
     body.game > #screen {
-        position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
-        width: auto; height: auto; max-width: 100vw; max-height: 100vh;
+        position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none;
+        object-fit: contain;
         margin: 0; border: 0; border-radius: 0; background: #000;
     }
-    body.game.fill > #screen { width: 100vw; height: 100vh; max-width: none; max-height: none; }
+    body.game.fill > #screen { object-fit: fill; }
     #gamesound { display: none; position: fixed; right: 8px; top: 8px; z-index: 10; }
 #touchbuttons button {
     font: 12px ui-monospace, monospace; text-transform: uppercase; color: #fff; background: #000a;
@@ -51,10 +51,24 @@ body.launcher > #log, body.launcher > #debugwrap, body.launcher > #screen { disp
 }
 #launcher.wa-hidden { display: none !important; }
 #launcher .wa-city { position: absolute; inset: 0; width: 100%; height: 100%; }
+#launcher .wa-photo {
+    position: absolute; inset: 0; background-position: center; background-size: cover;
+    opacity: 0; animation: wa-photo-cycle 27s infinite; filter: saturate(.95) contrast(1.02);
+}
+#launcher .wa-photo-1 { background-image: url('launcher/launcher-grove.webp'); animation-delay: 0s; }
+#launcher .wa-photo-2 { background-image: url('launcher/launcher-desert.jpg'); animation-delay: 9s; }
+#launcher .wa-photo-3 { background-image: url('launcher/launcher-city.jpg'); animation-delay: 18s; }
+@keyframes wa-photo-cycle {
+    0% { opacity: 0; }
+    5% { opacity: 1; }
+    30% { opacity: 1; }
+    36% { opacity: 0; }
+    100% { opacity: 0; }
+}
 #launcher .wa-vignette {
     position: absolute; inset: 0;
-    background: radial-gradient(ellipse at 65% 35%, transparent 0 25%, #0008 70%, #000e 100%),
-                linear-gradient(180deg, #0007 0%, transparent 35%, #0004 70%, #000c 100%);
+    background: linear-gradient(90deg, #000e 0%, #000a 30%, #0003 62%, transparent 82%),
+                linear-gradient(180deg, #0007 0%, transparent 38%, #0006 78%, #000c 100%);
 }
 #launcher .wa-panel {
     position: relative; z-index: 2; display: flex; flex-direction: column;
@@ -169,6 +183,9 @@ body.touch #touchcontrols { display: block; }
             <rect x="1280" y="462" width="4" height="4"/><rect x="1370" y="440" width="3" height="3"/>
         </g>
     </svg>
+    <div class="wa-photo wa-photo-1"></div>
+    <div class="wa-photo wa-photo-2"></div>
+    <div class="wa-photo wa-photo-3"></div>
     <div class="wa-vignette"></div>
     <div class="wa-panel">
         <img class="wa-logo" src="webandreas.png" alt="webandreas">
@@ -176,6 +193,7 @@ body.touch #touchcontrols { display: block; }
         <nav class="wa-menu" aria-label="WebAndreas launcher">
             <button id="launch-play" class="wa-item wa-play" type="button"><span>PLAY</span><span class="wa-val">▶</span></button>
             <button id="launch-ratio" class="wa-item" type="button"><span>ASPECT RATIO</span><span class="wa-val">16:9</span></button>
+            <button id="launch-res" class="wa-item" type="button"><span>RESOLUTION</span><span class="wa-val">720p · REC</span></button>
             <button id="launch-assets" class="wa-item" type="button"><span>ASSETS</span><span class="wa-val">STREAM</span></button>
             <button id="launch-mods" class="wa-item" type="button"><span>MODS</span><span class="wa-val">0</span></button>
         </nav>
@@ -1199,25 +1217,70 @@ setInterval(() => {
 // ----------------------------------------------------------------------------------------------------------------
 const LAUNCH_KEY = 'webandreas.launcher.v1';
 const RATIOS = [
-    {label: '16:9', res: '1280x720', fill: false},
-    {label: '16:10', res: '1280x800', fill: false},
-    {label: '4:3', res: '1024x768', fill: false},
-    {label: '21:9', res: '1680x720', fill: false},
-    {label: 'FILL', res: '1280x720', fill: true},
+    {label: '16:9', ratio: 16 / 9, fill: false},
+    {label: '16:10', ratio: 16 / 10, fill: false},
+    {label: '4:3', ratio: 4 / 3, fill: false},
+    {label: '21:9', ratio: 21 / 9, fill: false},
+    {label: 'FILL', ratio: 16 / 9, fill: true},
+];
+// Heights rather than fixed sizes: the aspect row and the resolution row together choose the canvas's pixel size. 720p
+// is the recommended default; 4K is capped at 3840x2160 after applying the chosen aspect.
+const RESOLUTIONS = [
+    {label: '480p', height: 480},
+    {label: '720p', height: 720, recommended: true},
+    {label: '1080p', height: 1080},
+    {label: '1440p', height: 1440},
+    {label: '4K', height: 2160},
 ];
 const ASSET_LABELS = {stream: 'STREAM', download: 'DOWNLOAD', source: 'SOURCE'};
 const isStatic = typeof window.startAfterPreload === 'function';
 let ratioIndex = 0;
+let resolutionIndex = 1;
 let assetMode = isStatic ? 'stream' : 'source';
 let launcherStarting = false;
+
+function targetResolution()
+{
+    const ratio = RATIOS[ratioIndex];
+    let aspect = ratio.fill
+        ? window.innerWidth / Math.max(1, window.innerHeight)
+        : ratio.ratio;
+    let height = RESOLUTIONS[resolutionIndex].height;
+    let width = Math.round(height * aspect);
+    if (width > 3840) {
+        width = 3840;
+        height = Math.round(width / aspect);
+    }
+    if (height > 2160) {
+        height = 2160;
+        width = Math.round(height * aspect);
+    }
+    width = Math.max(320, width - (width & 1));
+    height = Math.max(200, height - (height & 1));
+    return {width: width, height: height};
+}
+
+function applyResolution()
+{
+    const size = targetResolution();
+    launchRes = size.width + 'x' + size.height;
+    const value = document.querySelector('#launch-res .wa-val');
+    if (value) {
+        const resolution = RESOLUTIONS[resolutionIndex];
+        value.textContent = resolution.label + (resolution.recommended ? ' · REC' : '');
+    }
+    const note = document.getElementById('launch-note');
+    if (note)
+        note.textContent = size.width + ' × ' + size.height + ' · ' + noteForAsset();
+}
 
 function applyRatio()
 {
     const ratio = RATIOS[ratioIndex];
-    launchRes = ratio.res;
     const value = document.querySelector('#launch-ratio .wa-val');
     if (value)
         value.textContent = ratio.label;
+    applyResolution();
 }
 
 function noteForAsset()
@@ -1240,9 +1303,7 @@ function applyAsset()
     const value = document.querySelector('#launch-assets .wa-val');
     if (value)
         value.textContent = ASSET_LABELS[assetMode];
-    const note = document.getElementById('launch-note');
-    if (note)
-        note.textContent = noteForAsset();
+    applyResolution();
 }
 
 function saveLaunchSettings()
@@ -1250,6 +1311,7 @@ function saveLaunchSettings()
     try {
         localStorage.setItem(LAUNCH_KEY, JSON.stringify({
             ratio: ratioIndex,
+            resolution: resolutionIndex,
             asset: assetMode,
             source: document.getElementById('launch-source-url')?.value || '',
         }));
@@ -1584,16 +1646,8 @@ function initLauncher()
     } catch (error) {}
     if (typeof saved.ratio === 'number' && saved.ratio >= 0 && saved.ratio < RATIOS.length)
         ratioIndex = saved.ratio;
-    const resParam = query.get('res');
-    if (resParam) {
-        const found = RATIOS.findIndex((ratio) => ratio.res.toLowerCase() === resParam.toLowerCase());
-        if (found >= 0)
-            ratioIndex = found;
-        else {
-            RATIOS.push({label: 'CUSTOM', res: resParam, fill: false});
-            ratioIndex = RATIOS.length - 1;
-        }
-    }
+    if (typeof saved.resolution === 'number' && saved.resolution >= 0 && saved.resolution < RESOLUTIONS.length)
+        resolutionIndex = saved.resolution;
     if (saved.asset && ASSET_LABELS[saved.asset])
         assetMode = saved.asset;
     if (!isStatic && assetMode === 'download')
@@ -1607,6 +1661,11 @@ function initLauncher()
     document.getElementById('launch-ratio').addEventListener('click', () => {
         ratioIndex = (ratioIndex + 1) % RATIOS.length;
         applyRatio();
+        saveLaunchSettings();
+    });
+    document.getElementById('launch-res').addEventListener('click', () => {
+        resolutionIndex = (resolutionIndex + 1) % RESOLUTIONS.length;
+        applyResolution();
         saveLaunchSettings();
     });
     document.getElementById('launch-assets').addEventListener('click', () => {

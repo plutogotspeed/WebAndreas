@@ -48,3 +48,6 @@ Thumbs.db
 desktop.ini
 *.log
 .cache/
+
+# Launcher background art (game screenshots; supplied locally)
+port/web/www/launcher/

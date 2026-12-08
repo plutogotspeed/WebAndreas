@@ -117,7 +117,8 @@ Any static host works if it sends COOP/COEP. The generated folder is gitignored;
 On first load the page shows the San Andreas-style WebAndreas launcher before the game starts:
 
 - **PLAY** starts the session.
-- **ASPECT RATIO** cycles 16:9, 16:10, 4:3, 21:9 and Fill. The chosen size becomes the game canvas's pixel size and the game view is letterboxed to it.
+- **ASPECT RATIO** cycles 16:9, 16:10, 4:3, 21:9 and Fill. The chosen shape becomes the game canvas's pixel size; the view fills the screen in that shape.
+- **RESOLUTION** cycles 480p, 720p (recommended), 1080p, 1440p and 4K. The exact size is shown below the menu and capped at 3840×2160.
 - **ASSETS** selects how game data arrives:
   - **Stream** (default in packet mode): the normal chunk streaming and cache.
   - **Download**: installs the complete archive into OPFS before starting (the same as `?opfs=1`), then reads it locally.
@@ -125,6 +126,8 @@ On first load the page shows the San Andreas-style WebAndreas launcher before th
 - **MODS** opens the mod manager. It accepts loose files, folders, and zip archives. Matching game paths are served from the mod overlay instead of the archive; new loose files are added to the virtual file system. Mods persist in IndexedDB.
 
 Files inside an IMG archive cannot be replaced by the overlay because the game reads IMG entries by offset; repack the IMG for those. ASI/CLEO plugins and ModLoader itself are Windows binaries and cannot execute inside the wasm port.
+
+The launcher's background photographs are optional local art: put them in `port/web/www/launcher/` (the generated site copies that folder) and they cross-fade behind the menu. They are not part of the source repository.
 
 `?launch=0`, `?play=1` and `?ui=1` bypass the launcher for tests and the diagnostic page.
 
