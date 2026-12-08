@@ -1175,8 +1175,10 @@ RwBool _rwOpenGLRasterCreate(void *inOut, void *ras, RwInt32 flags)
     }
 
     // PC: a texture keeps its pixels, as D3D9's managed ones (rwmbr_pc.h); Android's game asks for it around the
-    // clothes builder (RwRasterSetKeepCPU), PC's never does
-    if (keepingCPU || raster->cType == rwRASTERTYPETEXTURE)
+    // clothes builder (RwRasterSetKeepCPU), PC's never does. Large uncompressed world textures are the exception: a CPU
+    // copy is only needed for the small rasters the game actually locks (clothes, plates, grain), and keeping every
+    // 2048x2048 texture in wasm memory is a major cost on the streaming build.
+    if (keepingCPU || (raster->cType == rwRASTERTYPETEXTURE && (size_t)raster->width * raster->height <= 1024 * 1024))
     {
         raster->privateFlags |= rwRASTERMAINTAINCPU;
     }
