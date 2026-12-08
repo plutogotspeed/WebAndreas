@@ -134,7 +134,7 @@ void ES2TrimTexturePool()
 void ES2InitTextures()
 {
     es2TexPoolClosed = false;
-    es2TexPool.maxUnusedSize = IsLowSpecDevice() ? 0x100000 : 0x400000;
+    es2TexPool.maxUnusedSize = IsLowSpecDevice() ? 0x80000 : 0x200000;
 }
 
 void RQ_Command_rqCleanup(char *&qData)

@@ -60,8 +60,9 @@ At runtime:
 
 The game reads files synchronously, so the web layer hides network latency instead of changing the game's file API:
 
-- **Packet mode** keeps a 32-chunk prefetch window (64 for radio), three prefetches in flight from the page, and a 64 MB chunk cache in `chunkfs.js` (48 MB on low-memory devices).
-- **Direct folder mode** keeps eight 512 KB Range chunks ahead, two requests in flight, and a 16 MB cache in `httpfs.js`.
+- **Packet mode** keeps a 32-chunk prefetch window (64 for radio), three prefetches in flight from the page, and a 32 MB chunk cache in `chunkfs.js` (24 MB on low-memory devices).
+- **Direct folder mode** keeps eight 512 KB Range chunks ahead, two requests in flight, and an 8 MB cache in `httpfs.js`.
+- The wasm build pre-spawns 8 pthread workers instead of 16 (16 MB of stacks instead of 32 MB), the 8 MB debug readback ring is only allocated under `?debug=1`, and the idle texture pool is 2 MB (0.5 MB on low-memory devices).
 - While the splash and menus are up, the loader fills the persistent service-worker cache ahead of the game. It caches `data/`, `text/`, models, world IMGs, and animations first (~1.4 GB, ~0.6 GB on the wire) six chunks at a time, then drops to two low-priority chunks during play so the game's own reads win. The cache survives visits, so streaming is invisible after the first fill. `?warm=all` also fills the audio; `?warm=0` disables the filler.
 - Chunks are served as Brotli-compressed text (the manifest and contents are unchanged). A stalled random read waits for roughly half the old bytes for world data, and the service worker strips the encoding header before caching so cache hits stay decoded correctly.
 - The audio ring is 65,536 frames (~1.36 s), with a 24,576-frame mixer target (~510 ms) and 4,096-frame mix slices. That absorbs frame-time spikes while a streamed chunk is fetched.

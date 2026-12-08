@@ -119,9 +119,10 @@ ringHeader.set([0, 0, ringFrames, 48000]);
 // The finished frame, read straight out of the renderer's framebuffer (window_webgl.cpp): RGBA, top-down after the
 // worker flips it. The page draws it with putImageData, so what is on screen is the frame the game drew, not a
 // compositor snapshot of the canvas.
-const framePixels = new SharedArrayBuffer(1920 * 1080 * 4);
 // ?debug=1: receive both the canvas ImageBitmap and a raw GL framebuffer readback and show them side by side
 const debugDiagnostic = new URLSearchParams(location.search).get('debug') === '1';
+// The raw framebuffer readback is only used by ?debug=1; normal play presents ImageBitmaps and should not reserve 8 MB.
+const framePixels = debugDiagnostic ? new SharedArrayBuffer(1920 * 1080 * 4) : new SharedArrayBuffer(4);
 const debugWrap = document.getElementById('debugwrap');
 const debugScreen = document.getElementById('debugscreen');
 const debugInfo = document.getElementById('debuginfo');
@@ -1025,6 +1026,13 @@ document.getElementById('soundon').addEventListener('click', startAudio);
 window.addEventListener('pointerdown', startAudio);
 window.addEventListener('keydown', startAudio);
 document.getElementById('debugbtn').addEventListener('click', () => {
+    // the readback ring is only allocated for ?debug=1, so enable it with a reload instead of reserving it for everyone
+    if (framePixels.byteLength < 1920 * 1080 * 4) {
+        const url = new URL(location.href);
+        url.searchParams.set('debug', '1');
+        location.href = url;
+        return;
+    }
     debugOn = true;
     Atomics.store(debugWords, 0, 1);
     debugWrap.style.display = 'block';

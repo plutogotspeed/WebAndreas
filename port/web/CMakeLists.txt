@@ -239,7 +239,10 @@ target_link_libraries(gta_sa PRIVATE gtasa_web_flags)
 # is the ceiling; the heaps it keeps came to 50 MB with a level loaded.
 target_link_options(gta_sa PRIVATE
   -O1
-  -pthread -sPTHREAD_POOL_SIZE=16
+  # The game creates the CD-stream reader, the audio fade/stream threads and the hang watchdog (6 in all, plus the
+  # user-radio writer when it is used). 16 pre-spawned workers cost 32 MB of wasm heap in 2 MB stacks before any game
+  # data loads; 8 leaves two spare workers. Emscripten still spawns another worker on demand if a ninth is ever needed.
+  -pthread -sPTHREAD_POOL_SIZE=8
   -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=2147483648
   # the game's own stacks: the main thread's frames, and each thread's
   -sSTACK_SIZE=8388608 -sDEFAULT_PTHREAD_STACK_SIZE=2097152

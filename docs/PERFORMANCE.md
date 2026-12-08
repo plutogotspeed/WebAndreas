@@ -39,7 +39,7 @@ Hosts that ignore `_headers` still work; they just serve the chunks uncompressed
 The direct server answers HTTP Range requests. `httpfs.js`:
 
 - uses 512 KB chunks
-- caches 32 chunks (16 MB)
+- caches 16 chunks (8 MB)
 - fetches up to 8 chunks ahead, 2 at a time
 - keeps prefetched chunks in a JS map so the next synchronous read does not touch the network
 
@@ -52,6 +52,15 @@ This mode needs a server with Range support. Packet mode does not.
 ## Memory reclamation
 
 Every port-owned cache is bounded, so nothing grows forever: packet and direct-mode caches evict old chunks on each insert, the GPU texture pool deletes unused entries when it reaches its cap, and the immediate-mode vertex arrays only grow to the current frame's needs.
+
+The browser build also keeps its baseline small:
+
+- 8 pre-spawned pthread workers instead of 16. Each worker stack is 2 MB, so this saves 16 MB of wasm heap before any game data loads (Emscripten still spawns another worker on demand).
+- The packet cache is 32 chunks (32 MB; 24 MB on low-memory devices) and the direct cache is 16 chunks (8 MB). The persistent service-worker cache holds the complete fetched set, so RAM only needs the hot working set.
+- The 8 MB raw-framebuffer ring for `?debug=1` is only allocated when debug mode is requested; normal play keeps 4 bytes.
+- The idle texture pool is 2 MB (0.5 MB on low-memory devices).
+
+These reduce the baseline and the wasm high-water mark; once a level is loaded, the game's live assets are still the dominant cost.
 
 Above 600 MB of wasm heap, the window layer also runs a reclaim pass every 2 seconds. It:
 

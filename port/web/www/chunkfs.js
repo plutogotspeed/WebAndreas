@@ -91,10 +91,11 @@ function mountChunkFS(FS, mountpoint, options)
     // the guest's open flags, as Emscripten hands them to a stream: O_RDONLY is 0, so any of these means a write
     var O_WRONLY = 1, O_RDWR = 2, O_CREAT = 64, O_TRUNC = 512, O_APPEND = 1024;
     var CHUNK = options.manifest.chunkSize;
-    var CHUNKS = 64;  // chunks kept across files (64 MB at 1 MB chunks)
-    // bounded on memory-constrained devices; 48 MB still covers the startup and radio windows
+    // The persistent service-worker cache already holds every fetched chunk, so this only needs the hot working set;
+    // 32 MB keeps the current area and radio reads in RAM without holding tens of MB of cold chunks.
+    var CHUNKS = 32;
     if (typeof navigator !== 'undefined' && navigator.deviceMemory && navigator.deviceMemory <= 4)
-        CHUNKS = 48;
+        CHUNKS = 24;
 
     var base = options.url;
     var opfs = options.opfsHandle || null;
