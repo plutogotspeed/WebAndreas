@@ -539,6 +539,11 @@ EM_JS(int, gtasa_heap_bytes, (), {
     return HEAPU8.length;
 });
 
+// ?trimtest=1: run the pressure reclaim pass every 15 swaps regardless of the heap, so the path can be exercised
+EM_JS(bool, gtasa_trim_test, (), {
+    return typeof location !== 'undefined' && location.search.indexOf('trimtest=1') >= 0;
+});
+
 EM_JS(void, gtasa_trim_js_caches, (), {
     if (typeof self.chunkfsTrimCache === 'function')
         self.chunkfsTrimCache();
@@ -710,9 +715,13 @@ void PortWindowSwap(bool vsync)
     if (swaps % 30 == 0)
         gtasa_sync_user_files();
     // Reclaim port-owned caches instead of restarting the whole worker. The game's live assets and renderer resources
-    // are not touched; only idle texture-pool entries, packet caches and CPU scratch buffers are dropped.
+    // are not touched; only idle texture-pool entries, cold packet-cache chunks and CPU scratch buffers are dropped.
     static unsigned int lastTrim;
-    if (gtasa_heap_bytes() > 600 * 1024 * 1024 && swaps - lastTrim >= 120)
+    static const bool trimTest = gtasa_trim_test();
+    const bool trimDue = trimTest
+        ? swaps - lastTrim >= 15
+        : gtasa_heap_bytes() > 600 * 1024 * 1024 && swaps - lastTrim >= 120;
+    if (trimDue)
     {
         lastTrim = swaps;
         PortRendererTrimCaches();

@@ -136,6 +136,7 @@ Any static host works if it sends COOP/COEP. The generated folder is gitignored;
 | `?preload=all` | Preload the entire packet archive into Cache Storage before starting |
 | `?warm=0` | Disable the background cache warmup (packet mode) |
 | `?opfs=1`, `?install=1` | Install the complete archive into OPFS for synchronous local reads |
+| `?trimtest=1` | Run the memory-reclaim pass every 15 swaps, for testing |
 
 ## Common problems
 

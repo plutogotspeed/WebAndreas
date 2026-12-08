@@ -106,15 +106,6 @@ function mountChunkFS(FS, mountpoint, options)
     var chunks = new Map();
     var chunkOrder = [];
 
-    var maxEnd = 0;
-    for (var entryIndex = 0; entryIndex < options.manifest.files.length; entryIndex++) {
-        var entry = options.manifest.files[entryIndex];
-        var end = entry[1] + entry[2];
-        if (end > maxEnd)
-            maxEnd = end;
-    }
-    var lastChunk = Math.ceil(maxEnd / CHUNK) - 1;
-
     // ---- the tree the manifest describes, as the device's nodes' data ----
 
     function directory(name, lower)
@@ -154,74 +145,6 @@ function mountChunkFS(FS, mountpoint, options)
     var root = buildTree(options.manifest.files);
 
     // ---- the bytes ----
-
-    // Keep a small window ahead of the current read in the service worker's cache.  This runs
-    // asynchronously, so it never blocks the game; when the game reaches the next chunk, its
-    // synchronous read is already a cache hit.  Unlike the old service-worker prefetcher this
-    // has no per-read messages, no queue of competing game requests, and it never cancels an
-    // in-flight download, so it does not waste bandwidth or fight the game for the connection.
-    var PREFETCH_AHEAD = 32;
-    var PREFETCH_ACTIVE = 4;
-    var prefetchQueue = [];
-    var prefetchQueued = new Set();
-    var prefetching = new Set();
-    var prefetched = new Set();
-    var prefetchActive = 0;
-
-    function pumpPrefetch()
-    {
-        while (prefetchActive < PREFETCH_ACTIVE && prefetchQueue.length) {
-            var next = prefetchQueue.shift();
-            prefetchQueued.delete(next);
-            if (chunks.has(next) || prefetching.has(next))
-                continue;
-            prefetching.add(next);
-            prefetchActive++;
-            (function (index) {
-                var name = ('000000' + index).slice(-6) + '.bin';
-                var url = base + '/' + name;
-                fetch(url, {headers: {'x-webandreas-prefetch': '1'}})
-                    .then(function (response) {
-                        return response.ok ? response.arrayBuffer() : null;
-                    })
-                    .then(function (buffer) {
-                        if (buffer)
-                            prefetched.add(index);
-                    })
-                    .catch(function () {})
-                    .then(function () {
-                        prefetching.delete(index);
-                        prefetchActive--;
-                        pumpPrefetch();
-                    });
-            })(next);
-        }
-    }
-
-    function prefetchAhead(index, filePath)
-    {
-        // radio tracks are consumed continuously: keep more of the track ahead of the read than a model/texture file
-        var ahead = filePath && filePath.indexOf('audio/') === 0 ? 64 : PREFETCH_AHEAD;
-        var high = Math.min(index + ahead, lastChunk);
-        if (prefetchQueue.length) {
-            var kept = [];
-            for (var i = 0; i < prefetchQueue.length; i++) {
-                var queued = prefetchQueue[i];
-                if (queued > index && queued <= high)
-                    kept.push(queued);
-                else
-                    prefetchQueued.delete(queued);
-            }
-            prefetchQueue = kept;
-        }
-        for (var n = index + 1; n <= high; n++) {
-            if (!prefetchQueued.has(n) && !prefetching.has(n) && !prefetched.has(n) && !chunks.has(n)) {
-                prefetchQueue.push(n);
-                prefetchQueued.add(n);
-            }
-        }
-        pumpPrefetch();
-    }
 
     function chunkAt(index, filePath)
     {
@@ -412,14 +335,15 @@ function mountChunkFS(FS, mountpoint, options)
             throw error;
     }
     FS.mount(CHUNKFS, options, mountpoint);
-    // called by the window layer under memory pressure: release the in-memory packet cache and prefetch queues
-    self.chunkfsTrimCache = function ()
+    // called by the window layer under memory pressure: drop the cold packet cache but keep the most recent chunks, so
+    // the game does not immediately re-fetch what it is streaming right now
+    self.chunkfsTrimCache = function (keep)
     {
-        chunks.clear();
-        chunkOrder.length = 0;
-        prefetchQueue.length = 0;
-        prefetchQueued.clear();
-        prefetched.clear();
+        if (keep === undefined)
+            keep = 16;
+        keep = Math.max(0, Math.min(keep, CHUNKS));
+        while (chunkOrder.length > keep)
+            chunks.delete(chunkOrder.shift());
     };
     return stats;
 }

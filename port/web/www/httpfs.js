@@ -318,11 +318,14 @@ function mountHTTPFS(FS, mountpoint, options)
             throw error;
     }
     FS.mount(HTTPFS, options, mountpoint);
-    // window-layer memory pressure hook: drop Range chunk cache and queued prefetches
-    self.httpfsTrimCache = function ()
+    // window-layer memory pressure hook: drop the cold Range cache but keep recent chunks, and stop queued prefetches
+    self.httpfsTrimCache = function (keep)
     {
-        chunks.clear();
-        chunkOrder.length = 0;
+        if (keep === undefined)
+            keep = 8;
+        keep = Math.max(0, Math.min(keep, CHUNKS));
+        while (chunkOrder.length > keep)
+            chunks.delete(chunkOrder.shift());
         prefetching.clear();
     };
     return stats;
