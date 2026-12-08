@@ -60,8 +60,8 @@ At runtime:
 
 The game reads files synchronously, so the web layer hides network latency instead of changing the game's file API:
 
-- **Packet mode** keeps a 32-chunk prefetch window, four prefetches in flight, and a 96 MB chunk cache in `chunkfs.js` (64 MB on low-memory devices).
-- **Direct folder mode** keeps eight 512 KB Range chunks ahead, two requests in flight, and a 32 MB cache in `httpfs.js`.
+- **Packet mode** keeps a 32-chunk prefetch window, four prefetches in flight, and a 64 MB chunk cache in `chunkfs.js` (48 MB on low-memory devices).
+- **Direct folder mode** keeps eight 512 KB Range chunks ahead, two requests in flight, and a 16 MB cache in `httpfs.js`.
 - After boot, the loader quietly warms the service-worker cache with `data/`, `text/`, small models, and the first 16 MB of the main IMGs. It runs two chunks at a time, starting 3.5 seconds after the game starts, and pauses during gameplay so it cannot compete with the game's own streams.
 - The audio ring is 65,536 frames (~1.36 s), with a 24,576-frame mixer target (~510 ms) and 4,096-frame mix slices. That absorbs frame-time spikes while a streamed chunk is fetched.
 - The original logo movie is not played. The game goes straight into its real EAX, NVIDIA, title, and loading splashes.

@@ -678,7 +678,7 @@ void PortWindowSwap(bool vsync)
     // and it means a save made just before a reload has already reached the page's IndexedDB
     if (swaps % 30 == 0)
         gtasa_sync_user_files();
-    if (swaps % 60 == 0)
+    if (swaps % 15 == 0)
         gtasa_report_heap();
     swaps++;
 }

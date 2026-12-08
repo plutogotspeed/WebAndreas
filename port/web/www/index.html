@@ -663,9 +663,9 @@ function report(message)
         boxes.heap.textContent = (message.bytes / 1048576).toFixed(0) + ' MB';
         // A wasm heap heading for the 2 GB ceiling is what produces the browser's out-of-memory abort. Restart the
         // worker once, while it is still alive, rather than let Chromium kill the tab.
-        if (message.bytes > 1200 * 1024 * 1024 && !heapRestarting) {
+        if (message.bytes > 900 * 1024 * 1024 && !heapRestarting) {
             heapRestarting = true;
-            add('page: heap over 1200 MB, restarting the game worker');
+            add('page: heap over 900 MB, restarting the game worker');
             boxes.worker.textContent = 'memory reset';
             setTimeout(start, 1000);
         }
@@ -712,8 +712,26 @@ function report(message)
         add(note);
         return;
     }
-    if (message.type === 'abort') { add('run-browser: aborted: ' + message.text); return; }
-    if (message.type === 'error') { add('run-browser: ' + message.text); boxes.worker.textContent = 'error'; }
+    if (message.type === 'abort') {
+        const text = 'run-browser: aborted: ' + message.text;
+        add(text);
+        if (/OOM|out of memory|cannot enlarge/i.test(message.text) && !heapRestarting) {
+            heapRestarting = true;
+            boxes.worker.textContent = 'memory reset';
+            add('page: restarting after a memory failure');
+            setTimeout(start, 1500);
+        }
+        return;
+    }
+    if (message.type === 'error') {
+        add('run-browser: ' + message.text);
+        boxes.worker.textContent = 'error';
+        if (/OOM|out of memory|cannot enlarge/i.test(message.text) && !heapRestarting) {
+            heapRestarting = true;
+            boxes.worker.textContent = 'memory reset';
+            setTimeout(start, 1500);
+        }
+    }
 }
 
 // ---- the user folder's persistence ----
@@ -842,7 +860,16 @@ async function start()
     const offscreen = surface.transferControlToOffscreen();
     worker = new Worker('boot.js?build=' + encodeURIComponent(build) + (location.search ? '&' + location.search.slice(1) : ''));
     worker.onmessage = (event) => report(event.data);
-    worker.onerror = (event) => { add('worker error: ' + (event.message || String(event))); boxes.worker.textContent = 'error'; };
+    worker.onerror = (event) => {
+        const text = event.message || String(event);
+        add('worker error: ' + text);
+        boxes.worker.textContent = 'error';
+        if (/OOM|out of memory|cannot enlarge/i.test(text) && !heapRestarting) {
+            heapRestarting = true;
+            boxes.worker.textContent = 'memory reset';
+            setTimeout(start, 1500);
+        }
+    };
     debugWrap.style.display = 'none';
     worker.postMessage({canvas: offscreen, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, savedUser},
                        [offscreen]);

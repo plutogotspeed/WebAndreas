@@ -6,7 +6,7 @@ The game's file API is synchronous. The web layer cannot make it asynchronous wi
 
 The packet site stores the game folder in 1 MB chunks (configurable). `chunkfs.js`:
 
-- keeps 96 chunks in memory (96 MB; 64 MB on low-memory devices)
+- keeps 64 chunks in memory (64 MB; 48 MB on low-memory devices)
 - prefetches 32 chunks ahead of the current read
 - runs up to 4 prefetches concurrently
 - gives radio/audio reads a 64-chunk look-ahead
@@ -20,7 +20,7 @@ The service worker only caches, deduplicates in-flight downloads, and serves the
 The direct server answers HTTP Range requests. `httpfs.js`:
 
 - uses 512 KB chunks
-- caches 64 chunks (32 MB)
+- caches 32 chunks (16 MB)
 - fetches up to 8 chunks ahead, 2 at a time
 - keeps prefetched chunks in a JS map so the next synchronous read does not touch the network
 
@@ -50,10 +50,10 @@ The page presents finished `ImageBitmap`s on its own `requestAnimationFrame` loo
 
 | Knob | Where | Default |
 | :--- | :--- | :--- |
-| Packet cache chunks | `chunkfs.js` `CHUNKS` | 96 (64 low-memory) |
+| Packet cache chunks | `chunkfs.js` `CHUNKS` | 64 (48 low-memory) |
 | Packet prefetch ahead | `chunkfs.js` `PREFETCH_AHEAD` | 32 |
 | Packet prefetch concurrency | `chunkfs.js` `PREFETCH_ACTIVE` | 4 |
-| Direct cache chunks | `httpfs.js` `CHUNKS` | 64 |
+| Direct cache chunks | `httpfs.js` `CHUNKS` | 32 |
 | Direct prefetch ahead | `httpfs.js` `PREFETCH_AHEAD` | 8 |
 | Direct prefetch concurrency | `httpfs.js` `PREFETCH_ACTIVE` | 2 |
 | Audio ring | `index.html` `ringFrames` | 65536 |

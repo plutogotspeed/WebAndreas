@@ -1,4 +1,4 @@
-/*
+﻿/*
  * A read-only file system over HTTP for the browser build (docs/web-port.md, phase 2): the game's folder without
  * copying 12 GB into the page. Every read is a Range request for the 512 KB chunk it falls in, kept in a small LRU;
  * the names come from the server's walk of the folder (its manifest), and lookups are by lowercase, so the game's
@@ -6,7 +6,7 @@
  *
  * Synchronous XMLHttpRequest is what makes this possible at all: the module runs in a Web Worker, whose "main thread"
  * may block, and that is the thread the runtime's file calls run on (pthreads proxy their calls to it). A page's main
- * thread cannot block, so it cannot host this — see port/web/www/boot.js and port/web/CMakeLists.txt's
+ * thread cannot block, so it cannot host this â€” see port/web/www/boot.js and port/web/CMakeLists.txt's
  * GTASA_WEB_BROWSER.
  *
  *   mountHTTPFS(FS, '/game', {url: '/game', manifest: {files: [['models/gta3.img', 940064768], ...]}})
@@ -21,7 +21,7 @@ function mountHTTPFS(FS, mountpoint, options)
     // the guest's open flags, as Emscripten hands them to a stream: O_RDONLY is 0, so any of these means a write
     var O_WRONLY = 1, O_RDWR = 2, O_CREAT = 64, O_TRUNC = 512, O_APPEND = 1024;
     var CHUNK = 512 * 1024;  // what one Range request fetches: the CD stream reads 2 KB at a time, so this is 256 of them
-    var CHUNKS = 64;         // chunks kept across files (32 MB)
+    var CHUNKS = 32;         // chunks kept across files (16 MB)
     var PREFETCH_AHEAD = 8;  // chunks (~4 MB) kept warm ahead of a sequential read
     var PREFETCH_ACTIVE = 2;
 

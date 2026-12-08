@@ -1,4 +1,4 @@
-/*
+﻿/*
  * A read-only file system over a static, chunked archive for the browser build.
  *
  * The game's whole 4.66 GB folder is stored once, in path-sorted order, as one
@@ -80,10 +80,10 @@ function mountChunkFS(FS, mountpoint, options)
     // the guest's open flags, as Emscripten hands them to a stream: O_RDONLY is 0, so any of these means a write
     var O_WRONLY = 1, O_RDWR = 2, O_CREAT = 64, O_TRUNC = 512, O_APPEND = 1024;
     var CHUNK = options.manifest.chunkSize;
-    var CHUNKS = 96;  // chunks kept across files (96 MB at 1 MB chunks)
-    // bounded on memory-constrained devices; 64 MB still covers the startup and radio windows
+    var CHUNKS = 64;  // chunks kept across files (64 MB at 1 MB chunks)
+    // bounded on memory-constrained devices; 48 MB still covers the startup and radio windows
     if (typeof navigator !== 'undefined' && navigator.deviceMemory && navigator.deviceMemory <= 4)
-        CHUNKS = 64;
+        CHUNKS = 48;
 
     var base = options.url;
     var stats = {requests: 0, bytes: 0, cacheHits: 0, files: options.manifest.files.length};
