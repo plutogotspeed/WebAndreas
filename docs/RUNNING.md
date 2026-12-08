@@ -59,7 +59,7 @@ Options:
 
 Open <http://localhost:8080>.
 
-The launcher starts `port/web/server.js`, which:
+The local runner starts `port/web/server.js`, which:
 
 - walks the game folder and builds an in-memory manifest
 - serves `port/web/www` as the page
@@ -112,6 +112,22 @@ Open <http://localhost:8100>.
 
 Any static host works if it sends COOP/COEP. The generated folder is gitignored; do not publish it from this repository.
 
+## Page launcher
+
+On first load the page shows the San Andreas-style WebAndreas launcher before the game starts:
+
+- **PLAY** starts the session.
+- **ASPECT RATIO** cycles 16:9, 16:10, 4:3, 21:9 and Fill. The chosen size becomes the game canvas's pixel size and the game view is letterboxed to it.
+- **ASSETS** selects how game data arrives:
+  - **Stream** (default in packet mode): the normal chunk streaming and cache.
+  - **Download**: installs the complete archive into OPFS before starting (the same as `?opfs=1`), then reads it locally.
+  - **Source**: on the hosted build, opens the source-server address panel; on the direct-folder page it uses the files served by `server.js`.
+- **MODS** opens the mod manager. It accepts loose files, folders, and zip archives. Matching game paths are served from the mod overlay instead of the archive; new loose files are added to the virtual file system. Mods persist in IndexedDB.
+
+Files inside an IMG archive cannot be replaced by the overlay because the game reads IMG entries by offset; repack the IMG for those. ASI/CLEO plugins and ModLoader itself are Windows binaries and cannot execute inside the wasm port.
+
+`?launch=0`, `?play=1` and `?ui=1` bypass the launcher for tests and the diagnostic page.
+
 ## Controls
 
 - Keyboard and mouse follow the PC game's default bindings.
@@ -125,9 +141,11 @@ Any static host works if it sends COOP/COEP. The generated folder is gitignored;
 
 | Option | Effect |
 | :--- | :--- |
-| `?play=1` | Start directly into the game instead of the main menu |
+| `?play=1` | Start directly into the game, bypassing the launcher and the main menu |
+| `?launch=0` | Bypass the launcher and start normally |
+| `?ui=1` | Show the diagnostic page instead of the launcher |
 | `?skipcutscenes=1` | Skip the introduction |
-| `?res=1280x720` | Set the render size |
+| `?res=1280x720` | Set the render size (forced over saved desktop video modes on web) |
 | `?trace=1` | Enable port tracing (costs GPU readbacks) |
 | `?present=0` | Skip presenting frames, for measuring render cost |
 | `?fast=1` | Trade the per-frame GPU sync for throughput |

@@ -70,7 +70,7 @@
     }
 
     // the page's canvas is the display: the module makes its WebGL 2 context on it
-    async function start(canvas, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, frameAck, userFiles, useOpfs)
+    async function start(canvas, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, frameAck, userFiles, useOpfs, mods)
     {
         canvas.addEventListener('webglcontextlost', (event) => {
             event.preventDefault();
@@ -133,7 +133,8 @@
                     .concat(params.get('trace') === '1' ? ['--trace'] : []),
                 preRun: [function (Module) {
                     mountUserFS(Module, userFiles);
-                    mounted = mountChunkFS(Module.FS, dataRoot, {url: dataBase, manifest: manifest, opfsHandle: opfsHandle});
+                    mounted = mountChunkFS(Module.FS, dataRoot, {url: dataBase, manifest: manifest, opfsHandle: opfsHandle,
+                                                          mods: mods || {}});
                     post({type: 'mount', files: mounted.files});
                 }],
                 print: say,
@@ -164,7 +165,7 @@
                               'chunkfs.js?v=' + encodeURIComponent(build));
                 start(event.data.canvas, event.data.audioRing, event.data.inputRing, event.data.framePixels,
                       event.data.debugFlag, event.data.vsyncCounter, event.data.frameAck, event.data.savedUser,
-                      event.data.opfs)
+                      event.data.opfs, event.data.mods)
                     .catch((error) => post({type: 'error', text: (error && error.stack) || String(error)}));
             }
         };

@@ -56,6 +56,18 @@ At runtime:
 - Input is written into a `SharedArrayBuffer` ring that the game polls each frame.
 - Audio is mixed by the game into another shared ring and played by an `AudioWorklet`.
 
+## Launcher and mods
+
+The page opens on a San Andreas-style launcher before the game boots:
+
+- **Aspect ratio:** 16:9, 16:10, 4:3, 21:9 or Fill. The choice sets the canvas's pixel size; the game is letterboxed to it.
+- **Assets:** stream (default), download the complete archive to OPFS once, or use the original files from a local `server.js` source server.
+- **Mods:** add loose files, folders, or zip archives. Matching paths are served from a mod overlay instead of the game archive, and new loose files are added to the virtual file system. Mods persist in IndexedDB.
+
+ASI/CLEO plugins and ModLoader cannot run in the wasm build, and files inside an IMG archive need a repacked IMG; the overlay handles whole files and loose paths.
+
+The old screenshot, replay and build-name overlays are gone. The launcher is the only page chrome; the game view is clean.
+
 ## Streaming and performance
 
 The game reads files synchronously, so the web layer hides network latency instead of changing the game's file API:

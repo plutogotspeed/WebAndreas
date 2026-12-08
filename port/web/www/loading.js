@@ -40,11 +40,12 @@
 }
 #webandreas-loading {
     position: fixed; inset: 0; z-index: 100000;
-    display: flex; align-items: center; justify-content: center;
+    display: none; align-items: center; justify-content: center;
     background: #000; color: #fff;
     font-family: 'Pricedown', 'Arial Black', Impact, sans-serif;
     -webkit-font-smoothing: antialiased;
 }
+#webandreas-loading.wa-show { display: flex; }
 #webandreas-loading .wa-card { width: min(620px, calc(100vw - 48px)); text-align: center; }
 #webandreas-loading .wa-logo img {
     display: block; width: min(360px, 72vw); height: auto; margin: 0 auto;
@@ -349,7 +350,7 @@
         if (!navigator.storage || !navigator.storage.getDirectory)
             return;
         const params = new URLSearchParams(location.search);
-        const requested = params.has('opfs') || params.has('install');
+        const requested = params.has('opfs') || params.has('install') || !!window.__webandreasForceOpfs;
         let root;
         try {
             root = await navigator.storage.getDirectory();
@@ -544,6 +545,8 @@
     }
 
     window.startAfterPreload = async function () {
+        if (overlay)
+            overlay.classList.add('wa-show');
         if (preloaded) {
             await prepareOpfs();
             if (window.start)

@@ -79,7 +79,7 @@
     }
 
     // the page's canvas is the display (port/linux/platform/window_webgl.cpp): the module makes its WebGL 2 context on it
-    function start(canvas, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, userFiles)
+    function start(canvas, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, userFiles, mods)
     {
         canvas.addEventListener('webglcontextlost', (event) => {
             event.preventDefault();
@@ -127,7 +127,7 @@
                 .concat(params.get('trace') === '1' ? ['--trace'] : []),
             preRun: [function (Module) {
                 mountUserFS(Module, userFiles);
-                mounted = mountHTTPFS(Module.FS, dataRoot, {url: '/game', manifest: fetchManifest()});
+                mounted = mountHTTPFS(Module.FS, dataRoot, {url: '/game', manifest: fetchManifest(), mods: mods || {}});
                 post({type: 'mount', files: mounted.files});
             }],
             print: say,
@@ -150,7 +150,7 @@
                 importScripts('gta_sa.js?v=' + encodeURIComponent(build),
                               'httpfs.js?v=' + encodeURIComponent(build));
                 start(event.data.canvas, event.data.audioRing, event.data.inputRing, event.data.framePixels,
-                      event.data.debugFlag, event.data.vsyncCounter, event.data.savedUser);
+                      event.data.debugFlag, event.data.vsyncCounter, event.data.savedUser, event.data.mods);
             }
         };
     }

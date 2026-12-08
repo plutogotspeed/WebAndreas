@@ -145,6 +145,51 @@ function mountChunkFS(FS, mountpoint, options)
 
     var root = buildTree(options.manifest.files);
 
+    // Loose-file mods: the launcher sends path -> bytes. A matching game path is served from the mod instead of the
+    // archive; new loose files (data/text/etc.) are added to the tree. Files inside IMG archives are not overridable
+    // here because the game addresses those by offset, not by path.
+    var modCount = 0;
+    function applyMod(path, bytes)
+    {
+        var parts = path.split('/');
+        var node = root;
+        for (var i = 0; i < parts.length; i++) {
+            var key = parts[i].toLowerCase();
+            if (!key)
+                continue;
+            if (i === parts.length - 1) {
+                if (node.children && node.children.get(key) && node.children.get(key).dir)
+                    return;
+                var file = node.children.get(key);
+                if (!file) {
+                    file = directory(parts[i], path.toLowerCase());
+                    node.children.set(key, file);
+                }
+                file.dir = false;
+                file.children = null;
+                file.offset = 0;
+                file.size = bytes.length;
+                file.mod = bytes;
+                modCount++;
+            } else {
+                var dir = node.children.get(key);
+                if (!dir) {
+                    dir = directory(parts[i], path.toLowerCase());
+                    node.children.set(key, dir);
+                }
+                if (!dir.children)
+                    return;
+                node = dir;
+            }
+        }
+    }
+    if (options.mods) {
+        for (var modPath in options.mods) {
+            if (Object.prototype.hasOwnProperty.call(options.mods, modPath))
+                applyMod(modPath, options.mods[modPath]);
+        }
+    }
+
     // ---- the bytes ----
 
     function chunkAt(index, filePath)
@@ -311,7 +356,7 @@ function mountChunkFS(FS, mountpoint, options)
             if (position >= data.size || length === 0)
                 return 0;
             var size = Math.min(length, data.size - position);
-            var bytes = readAt(data, position, size);
+            var bytes = data.mod ? data.mod.subarray(position, position + size) : readAt(data, position, size);
             buffer.set(bytes, offset);
             return size;
         },

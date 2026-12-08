@@ -462,6 +462,13 @@ RwBool psInitialize()
     gGameState = GS_START_UP;
 
     FrontEndMenuManager.LoadSettings();
+#if defined(GTA_PORT_WEB)
+    // The page owns the canvas's pixel size (the launcher's aspect ratio). The web port's first video mode is that
+    // size, but a gta_sa.set saved by a desktop run carries a mode index that would resize the canvas and override the
+    // launcher. Force the canvas mode for the web build.
+    FrontEndMenuManager.m_PrefsResolution = 0;
+    FrontEndMenuManager.m_PrefsResolutionDisp = 0;
+#endif
     TheText.Unload(false);
     return TRUE;
 }
@@ -588,6 +595,12 @@ const char VIDEO_MODE_SETTING[] = "VideoMode";
 
 int SavedVideoMode(const PortVideoMode *modes, int numModes)
 {
+#if defined(GTA_PORT_WEB)
+    // The page's canvas size is the first web video mode and the launcher chooses it. A desktop gta_sa.set or
+    // settings.ini VideoMode would otherwise select another mode and resize the canvas away from the chosen ratio.
+    (void)modes;
+    return numModes > 0 ? 0 : -1;
+#endif
     const RwInt32 mode = FrontEndMenuManager.m_PrefsResolutionDisp;
     char saved[32] = "";
     int width, height, depth;
