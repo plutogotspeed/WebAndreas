@@ -1,0 +1,136 @@
+--- a/pngrtran.c
++++ b/pngrtran.c
+@@ -592,8 +592,8 @@
+ png_set_rgb_to_gray(png_structp png_ptr, int error_action, double red,
+    double green)
+ {
+-      int red_fixed = (int)((float)red*100000.0 + 0.5);
+-      int green_fixed = (int)((float)green*100000.0 + 0.5);
++      int red_fixed = (int)int32fromreal((float)red*100000.0 + 0.5);
++      int green_fixed = (int)int32fromreal((float)green*100000.0 + 0.5);
+       png_set_rgb_to_gray_fixed(png_ptr, error_action, red_fixed, green_fixed);
+ }
+ #endif
+@@ -800,19 +800,19 @@
+                }
+                else
+                {
+-                  back.red = (png_byte)(pow(
++                  back.red = (png_byte)int32fromreal(pow(
+                      (double)png_ptr->background.red/255, gs) * 255.0 + .5);
+-                  back.green = (png_byte)(pow(
++                  back.green = (png_byte)int32fromreal(pow(
+                      (double)png_ptr->background.green/255, gs) * 255.0 + .5);
+-                  back.blue = (png_byte)(pow(
++                  back.blue = (png_byte)int32fromreal(pow(
+                      (double)png_ptr->background.blue/255, gs) * 255.0 + .5);
+                }
+ 
+-               back_1.red = (png_byte)(pow(
++               back_1.red = (png_byte)int32fromreal(pow(
+                   (double)png_ptr->background.red/255, g) * 255.0 + .5);
+-               back_1.green = (png_byte)(pow(
++               back_1.green = (png_byte)int32fromreal(pow(
+                   (double)png_ptr->background.green/255, g) * 255.0 + .5);
+-               back_1.blue = (png_byte)(pow(
++               back_1.blue = (png_byte)int32fromreal(pow(
+                   (double)png_ptr->background.blue/255, g) * 255.0 + .5);
+             }
+             for (i = 0; i < num_palette; i++)
+@@ -876,25 +876,25 @@
+             if (color_type & PNG_COLOR_MASK_COLOR)
+             {
+                /* RGB or RGBA */
+-               png_ptr->background_1.red = (png_uint_16)(pow(
++               png_ptr->background_1.red = (png_uint_16)int32fromreal(pow(
+                   (double)png_ptr->background.red / m, g) * m + .5);
+-               png_ptr->background_1.green = (png_uint_16)(pow(
++               png_ptr->background_1.green = (png_uint_16)int32fromreal(pow(
+                   (double)png_ptr->background.green / m, g) * m + .5);
+-               png_ptr->background_1.blue = (png_uint_16)(pow(
++               png_ptr->background_1.blue = (png_uint_16)int32fromreal(pow(
+                   (double)png_ptr->background.blue / m, g) * m + .5);
+-               png_ptr->background.red = (png_uint_16)(pow(
++               png_ptr->background.red = (png_uint_16)int32fromreal(pow(
+                   (double)png_ptr->background.red / m, gs) * m + .5);
+-               png_ptr->background.green = (png_uint_16)(pow(
++               png_ptr->background.green = (png_uint_16)int32fromreal(pow(
+                   (double)png_ptr->background.green / m, gs) * m + .5);
+-               png_ptr->background.blue = (png_uint_16)(pow(
++               png_ptr->background.blue = (png_uint_16)int32fromreal(pow(
+                   (double)png_ptr->background.blue / m, gs) * m + .5);
+             }
+             else
+             {
+                /* GRAY or GRAY ALPHA */
+-               png_ptr->background_1.gray = (png_uint_16)(pow(
++               png_ptr->background_1.gray = (png_uint_16)int32fromreal(pow(
+                   (double)png_ptr->background.gray / m, g) * m + .5);
+-               png_ptr->background.gray = (png_uint_16)(pow(
++               png_ptr->background.gray = (png_uint_16)int32fromreal(pow(
+                   (double)png_ptr->background.gray / m, gs) * m + .5);
+             }
+          }
+@@ -3861,7 +3861,7 @@
+ 
+       for (i = 0; i < 256; i++)
+       {
+-         png_ptr->gamma_table[i] = (png_byte)(pow((double)i / 255.0,
++         png_ptr->gamma_table[i] = (png_byte)int32fromreal(pow((double)i / 255.0,
+             g) * 255.0 + .5);
+       }
+ 
+@@ -3877,7 +3877,7 @@
+ 
+          for (i = 0; i < 256; i++)
+          {
+-            png_ptr->gamma_to_1[i] = (png_byte)(pow((double)i / 255.0,
++            png_ptr->gamma_to_1[i] = (png_byte)int32fromreal(pow((double)i / 255.0,
+                g) * 255.0 + .5);
+          }
+ 
+@@ -3892,7 +3892,7 @@
+ 
+          for (i = 0; i < 256; i++)
+          {
+-            png_ptr->gamma_from_1[i] = (png_byte)(pow((double)i / 255.0,
++            png_ptr->gamma_from_1[i] = (png_byte)int32fromreal(pow((double)i / 255.0,
+                g) * 255.0 + .5);
+ 
+          }
+@@ -3964,7 +3964,7 @@
+          {
+             fout = ((double)i + 0.5) / 256.0;
+             fin = pow(fout, g);
+-            max = (png_uint_32)(fin * (double)((png_uint_32)num << 8));
++            max = (png_uint_32)int32fromreal(fin * (double)((png_uint_32)num << 8));
+             while (last <= max)
+             {
+                png_ptr->gamma_16_table[(int)(last & (0xff >> shift))]
+@@ -3991,7 +3991,7 @@
+             for (j = 0; j < 256; j++)
+             {
+                png_ptr->gamma_16_table[i][j] =
+-                  (png_uint_16)(pow((double)(ig + ((png_uint_32)j << 8)) /
++                  (png_uint_16)int32fromreal(pow((double)(ig + ((png_uint_32)j << 8)) /
+                      65535.0, g) * 65535.0 + .5);
+             }
+          }
+@@ -4017,7 +4017,7 @@
+             for (j = 0; j < 256; j++)
+             {
+                png_ptr->gamma_16_to_1[i][j] =
+-                  (png_uint_16)(pow((double)(ig + ((png_uint_32)j << 8)) /
++                  (png_uint_16)int32fromreal(pow((double)(ig + ((png_uint_32)j << 8)) /
+                      65535.0, g) * 65535.0 + .5);
+             }
+          }
+@@ -4040,7 +4040,7 @@
+             for (j = 0; j < 256; j++)
+             {
+                png_ptr->gamma_16_from_1[i][j] =
+-                  (png_uint_16)(pow((double)(ig + ((png_uint_32)j << 8)) /
++                  (png_uint_16)int32fromreal(pow((double)(ig + ((png_uint_32)j << 8)) /
+                      65535.0, g) * 65535.0 + .5);
+             }
+          }

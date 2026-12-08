@@ -1,0 +1,67 @@
+wait 12
+shot a1
+focus
+key Return
+wait 9
+shot b1
+focus
+key Return
+wait 9
+shot b2
+focus
+key Return
+wait 9
+shot b3
+focus
+key Return
+wait 9
+shot b4
+focus
+key Return
+wait 9
+shot b5
+focus
+key Return
+wait 9
+shot b6
+focus
+key Return
+wait 9
+shot b7
+focus
+key Return
+wait 9
+shot b8
+focus
+key Return
+wait 12
+shot c1
+focus
+key Return
+wait 12
+shot c2
+focus
+key Return
+wait 12
+shot c3
+focus
+key Return
+wait 12
+shot c4
+focus
+key Return
+wait 12
+shot c5
+focus
+key Return
+wait 12
+shot c6
+focus
+hold w
+shot d1
+wait 5
+hold w
+shot d2
+wait 5
+shot d3
+backtrace

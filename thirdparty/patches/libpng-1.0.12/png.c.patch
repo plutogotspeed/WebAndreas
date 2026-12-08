@@ -1,0 +1,15 @@
+--- a/png.c
++++ b/png.c
+@@ -718,12 +718,3 @@
+    return((png_uint_32) 10012L);
+ }
+ 
+-/* this function was added to libpng 1.2.0 */
+-#if !defined(PNG_USE_PNGGCCRD) && \
+-    !(defined(PNG_ASSEMBLER_CODE_SUPPORTED) && defined(PNG_USE_PNGVCRD))
+-int PNGAPI
+-png_mmx_support(void)
+-{
+-    return -1;
+-}
+-#endif

@@ -1,0 +1,50 @@
+# Local game files: never commit these
+game/
+games/
+GTA San Andreas/
+*.img
+*.txd
+*.dff
+*.ipl
+*.ide
+*.ifp
+*.col
+*.dat
+*.cfg
+*.zon
+*.mp3
+*.wav
+*.ogg
+*.adf
+*.b
+*.exe
+*.dll
+*.so
+*.dylib
+*.webm
+*.mp4
+
+# Build outputs: local only
+build/
+out/
+dist/
+*.wasm
+gta_sa.js
+gta_sa.js.mem
+webandreas/
+chunks/
+manifest.json
+
+# Toolchains / dependencies fetched locally
+deps/
+.emsdk/
+node_modules/
+__pycache__/
+*.pyc
+
+# Local state
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+.cache/

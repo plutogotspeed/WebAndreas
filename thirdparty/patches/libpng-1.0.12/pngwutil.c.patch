@@ -1,0 +1,59 @@
+--- a/pngwutil.c
++++ b/pngwutil.c
+@@ -626,7 +626,7 @@
+ 
+    png_debug(1, "in png_write_gAMA\n");
+    /* file_gamma is saved in 1/100,000ths */
+-   igamma = (png_uint_32)(file_gamma * 100000.0 + 0.5);
++   igamma = (png_uint_32)int32fromreal(file_gamma * 100000.0 + 0.5);
+    png_save_uint_32(buf, igamma);
+    png_write_chunk(png_ptr, (png_bytep)png_gAMA, buf, (png_size_t)4);
+ }
+@@ -876,9 +876,9 @@
+ #endif
+       return;
+    }
+-   itemp = (png_uint_32)(white_x * 100000.0 + 0.5);
++   itemp = (png_uint_32)int32fromreal(white_x * 100000.0 + 0.5);
+    png_save_uint_32(buf, itemp);
+-   itemp = (png_uint_32)(white_y * 100000.0 + 0.5);
++   itemp = (png_uint_32)int32fromreal(white_y * 100000.0 + 0.5);
+    png_save_uint_32(buf + 4, itemp);
+ 
+    if (red_x < 0 || red_x > 0.8 || red_y < 0 || red_y > 0.8 ||
+@@ -887,9 +887,9 @@
+       png_warning(png_ptr, "Invalid cHRM red point specified");
+       return;
+    }
+-   itemp = (png_uint_32)(red_x * 100000.0 + 0.5);
++   itemp = (png_uint_32)int32fromreal(red_x * 100000.0 + 0.5);
+    png_save_uint_32(buf + 8, itemp);
+-   itemp = (png_uint_32)(red_y * 100000.0 + 0.5);
++   itemp = (png_uint_32)int32fromreal(red_y * 100000.0 + 0.5);
+    png_save_uint_32(buf + 12, itemp);
+ 
+    if (green_x < 0 || green_x > 0.8 || green_y < 0 || green_y > 0.8 ||
+@@ -898,9 +898,9 @@
+       png_warning(png_ptr, "Invalid cHRM green point specified");
+       return;
+    }
+-   itemp = (png_uint_32)(green_x * 100000.0 + 0.5);
++   itemp = (png_uint_32)int32fromreal(green_x * 100000.0 + 0.5);
+    png_save_uint_32(buf + 16, itemp);
+-   itemp = (png_uint_32)(green_y * 100000.0 + 0.5);
++   itemp = (png_uint_32)int32fromreal(green_y * 100000.0 + 0.5);
+    png_save_uint_32(buf + 20, itemp);
+ 
+    if (blue_x < 0 || blue_x > 0.8 || blue_y < 0 || blue_y > 0.8 ||
+@@ -909,9 +909,9 @@
+       png_warning(png_ptr, "Invalid cHRM blue point specified");
+       return;
+    }
+-   itemp = (png_uint_32)(blue_x * 100000.0 + 0.5);
++   itemp = (png_uint_32)int32fromreal(blue_x * 100000.0 + 0.5);
+    png_save_uint_32(buf + 24, itemp);
+-   itemp = (png_uint_32)(blue_y * 100000.0 + 0.5);
++   itemp = (png_uint_32)int32fromreal(blue_y * 100000.0 + 0.5);
+    png_save_uint_32(buf + 28, itemp);
+ 
+    png_write_chunk(png_ptr, (png_bytep)png_cHRM, buf, (png_size_t)32);

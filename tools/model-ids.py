@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Writes src/Game/Core/ModelIds.h, an enum of every model's ID, from the game's data files.
+
+usage: model-ids.py [--game DIR] [--check]
+
+Reads the game's data in deps/game (or DIR): data/default.dat and then data/gta.dat, in the order the game loads them
+(CGame::Initialise loads default.dat's level before gta.dat's), and every IDE file their IDE lines name, in their order.
+Each IDE section that gives a model an ID is read: objs, tobj, anim, weap, hier, cars and peds. Their lines are read as
+CFileLoader reads them: what's after a # is dropped, commas count as spaces, and the first two fields are the ID and the
+model's name. The other sections (path, 2dfx, txdp) give no IDs and are skipped.
+
+The header is committed, so building never needs the game's files or this tool: run it again only if what it writes
+should change, and --check (which writes nothing, and fails if the committed header isn't what it would write) to see
+that it's up to date.
+
+Names: MODEL_ and the model's name in capitals, with anything but a letter, a digit or _ made a _. Model names are
+compared without case, as CModelInfo::GetModelInfo does. Where two IDs give the same name, the lowest ID keeps it, and
+the others get their ID after it (MODEL_NAME_1234), so the names don't depend on the order the files are read in. Where an
+ID is defined twice, the last definition is the one kept, as the game's last AddXxxModel call for it replaces the
+earlier one; the header says which earlier ones there were.
+"""
+import argparse
+import collections
+import difflib
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_GAME = os.path.join(ROOT, "deps", "game")
+HEADER = os.path.join(ROOT, "src", "Game", "Core", "ModelIds.h")
+# the level files the game loads, in its order
+LEVELS = ["DATA\\DEFAULT.DAT", "DATA\\GTA.DAT"]
+# the IDE sections whose lines start with a model's ID and name
+MODEL_SECTIONS = {"objs", "tobj", "anim", "weap", "hier", "cars", "peds"}
+IDENTIFIER = re.compile(r"[^A-Za-z0-9_]")
+
+Model = collections.namedtuple("Model", "id name ide section")
+
+
+def find(game, path):
+    """The game's paths are Windows ones, without case: finds the file whatever its case on disk"""
+    current = game
+    for part in re.split(r"[\\/]", path):
+        if not part:
+            continue
+        exact = os.path.join(current, part)
+        if os.path.exists(exact):
+            current = exact
+            continue
+        try:
+            entries = os.listdir(current)
+        except OSError:
+            entries = []
+        matches = [entry for entry in entries if entry.lower() == part.lower()]
+        if not matches:
+            sys.exit(f"{path}: not found in {game}")
+        current = os.path.join(current, sorted(matches)[0])
+    return current
+
+
+def lines(path):
+    with open(path, "rb") as f:
+        text = f.read().decode("latin-1")
+    for line in text.splitlines():
+        # CFileLoader::LoadLine makes control characters and commas spaces; a # starts a comment
+        line = line.split("#", 1)[0].replace(",", " ")
+        fields = line.split()
+        if fields:
+            yield fields
+
+
+def ide_files(game):
+    for level in LEVELS:
+        for fields in lines(find(game, level)):
+            if fields[0].upper() == "IDE" and len(fields) > 1:
+                yield fields[1]
+
+
+def models(game):
+    for ide in ide_files(game):
+        section = None
+        for fields in lines(find(game, ide)):
+            keyword = fields[0].lower()
+            if section is None:
+                if len(fields) == 1:
+                    section = keyword
+                continue
+            if keyword == "end" and len(fields) == 1:
+                section = None
+                continue
+            if section in MODEL_SECTIONS:
+                if len(fields) < 2 or not fields[0].lstrip("-").isdigit():
+                    sys.exit(f"{ide}: a {section} line without an ID and a name: {' '.join(fields)}")
+                yield Model(int(fields[0]), fields[1], ide, section)
+
+
+def source_name(ide):
+    return ide.replace("\\", "/")
+
+
+def generate(game):
+    defined = {}
+    replaced = collections.defaultdict(list)
+    sources = []
+    for model in models(game):
+        if model.ide not in sources:
+            sources.append(model.ide)
+        if model.id in defined:
+            replaced[model.id].append(defined[model.id])
+        defined[model.id] = model
+    ordered = [defined[key] for key in sorted(defined)]
+
+    names = {}
+    taken = set()
+    for model in ordered:
+        name = "MODEL_" + IDENTIFIER.sub("_", model.name).upper()
+        if name in taken:
+            name = f"{name}_{model.id}"
+        if name in taken:
+            sys.exit(f"{model.ide}: {name} for {model.id} is taken twice")
+        taken.add(name)
+        names[model.id] = name
+
+    out = [
+        "// Generated by tools/model-ids.py from the game's data files: don't edit, run the tool again instead.",
+        "// Sources: data/default.dat, data/gta.dat and the IDE files they name:",
+    ]
+    for ide in sources:
+        out.append(f"//   {source_name(ide)}")
+    out += [
+        "//",
+        "// Every model's ID, by the name its IDE gives it: MODEL_ and the name in capitals, anything but a letter, a",
+        "// digit or _ made a _. A name two IDs share is the lowest's, and the others have their ID after it. An ID",
+        "// defined twice is the last definition's, as the game keeps that one.",
+        "// Only an enum, so including it adds no symbols; include it only where it's used.",
+        "#pragma once",
+        "",
+        "enum eModelId",
+        "{",
+    ]
+    block = None
+    for model in ordered:
+        if (model.ide, model.section) != block:
+            if block is not None:
+                out.append("")
+            block = (model.ide, model.section)
+            out.append(f"    // {source_name(model.ide)} ({model.section})")
+        line = f"    {names[model.id]} = {model.id},"
+        notes = []
+        if model.name.upper() != names[model.id][len("MODEL_") :]:
+            notes.append(model.name)
+        for earlier in replaced.get(model.id, []):
+            notes.append(f"replaces {earlier.name} of {source_name(earlier.ide)}")
+        if notes:
+            line += "  // " + "; ".join(notes)
+        out.append(line)
+    out += ["};", ""]
+    return "\n".join(out), len(ordered)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--game", default=DEFAULT_GAME, help="the game's folder (deps/game)")
+    parser.add_argument("--check", action="store_true", help="compare with the committed header and write nothing")
+    args = parser.parse_args()
+    if not os.path.isdir(args.game):
+        sys.exit(f"{args.game}: the game's data has to be there")
+    text, count = generate(args.game)
+    relative = os.path.relpath(HEADER, ROOT)
+    if args.check:
+        try:
+            with open(HEADER, "r", encoding="ascii", newline="") as f:
+                committed = f.read()
+        except OSError:
+            committed = ""
+        if committed != text:
+            diff = difflib.unified_diff(committed.splitlines(), text.splitlines(), relative, "generated", lineterm="")
+            for number, line in enumerate(diff):
+                if number == 40:
+                    print("...")
+                    break
+                print(line)
+            sys.exit(f"{relative} isn't what model-ids.py writes: run it again")
+        print(f"{relative}: up to date, {count} models")
+        return
+    with open(HEADER, "w", encoding="ascii", newline="") as f:
+        f.write(text)
+    print(f"{relative}: {count} models")
+
+
+if __name__ == "__main__":
+    main()
