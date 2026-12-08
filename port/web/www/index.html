@@ -656,6 +656,8 @@ function pumpPrefetch()
 }
 function queuePrefetch(start, count)
 {
+    // the stream-ahead filler reads this to yield the link whenever the game itself is reading
+    window.__webandreasLastRead = performance.now();
     for (let i = 0; i < count; i++) {
         const index = start + i;
         if (index < 0 || prefetchSeen.has(index))

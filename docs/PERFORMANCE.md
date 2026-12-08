@@ -44,15 +44,19 @@ Above 600 MB of wasm heap, the window layer also runs a reclaim pass every 2 sec
 
 Live game assets, meshes, textures in use, and compiled shaders are not touched. There is no routine worker restart; the only restart is an emergency guard at 1.8 GB, just below the 2 GB wasm ceiling, or an actual OOM/abort error. `?trimtest=1` runs the reclaim pass every 15 swaps so the path can be tested.
 
-## Background warmup
+## Stream-ahead cache fill
 
-After the worker starts, `loading.js` warms the service-worker cache with:
+Streaming is hidden by outrunning it. After the worker starts, `loading.js` fills the persistent service-worker chunk cache in priority order:
 
-- everything under `data/` and `text/`
-- models smaller than 32 MB
-- the first 16 MB of `gta3.img`, `player.img`, and `gta_int.img`
+1. `data/`, `text/`, and small model files
+2. `models/gta3.img`, `gta_int.img`, and `player.img` (the random reads that show as pop-in and frame hitches)
+3. animations and cutscene assets
+4. radio streams, only with `?warm=all`
+5. sound effects, only with `?warm=all`
 
-It starts 3.5 seconds after boot, downloads two chunks at a time with a 40 ms gap, pauses while the game is in play, and stops if the page is hidden. `?warm=0` disables it. The blocking preload only covers the wasm and the splash/loading TXDs, so the splash sequence still appears immediately.
+It starts one second after boot, while the splash screens are still up, and uses six concurrent fetches. During play it drops to two low-priority fetches so the game's synchronous reads take the link. Chunks already in Cache Storage are skipped, the storage is marked persistent, and the fill resumes when the page becomes visible.
+
+The default mode fills the visual tiers (~1.4 GB). `?warm=all` adds the 3.3 GB audio archive; `?warm=0` disables the filler. It is skipped for `?opfs=1`, `?preload=all`, and Save-Data connections. The blocking preload only covers the wasm and splash/loading TXDs, so the splash sequence still appears immediately.
 
 ## Audio buffering
 
@@ -69,6 +73,8 @@ The page presents finished `ImageBitmap`s on its own `requestAnimationFrame` loo
 | Knob | Where | Default |
 | :--- | :--- | :--- |
 | Packet cache chunks | `chunkfs.js` `CHUNKS` | 64 (48 low-memory) |
+| Stream-ahead fill | `loading.js` `warmCache` | visual, 6 idle / 2 in play |
+| Stream-ahead depth | `?warm=all` | adds 3.3 GB of audio |
 | Packet prefetch ahead | `chunkfs.js` `chunkAt` | 32 (64 audio) |
 | Packet prefetch concurrency | `index.html` `pumpPrefetch` | 3 |
 | Direct cache chunks | `httpfs.js` `CHUNKS` | 32 |

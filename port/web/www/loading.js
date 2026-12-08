@@ -433,75 +433,114 @@
         }
     }
 
-    // After the worker is running, quietly fill the service-worker cache with the files the front end and early game
-    // use most. This is deliberately not part of the blocking preload: the splash screens appear immediately, and the
-    // warmup runs one chunk at a time behind the game so the synchronous streaming reads find cache hits instead of
-    // stalling on the network.
+    // Fill the persistent chunk cache from the splash screen and menus, before the game's synchronous reads ask for the
+    // data. The game streams far slower than the page can download, so instead of waiting for a miss, the page downloads
+    // each chunk ahead of use. Visual assets go first: they are what shows as model/texture pop-in and frame hitches.
+    // ?warm=all also fills the 3.3 GB of audio, ?warm=0 turns the filler off.
     function warmCache()
     {
-        if (!startupManifest || PRELOAD === 'all')
+        if (!startupManifest || PRELOAD === 'all' || window.__webandreasOpfs)
             return;
         const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
         if (connection && connection.saveData)
             return;
-        if (new URLSearchParams(location.search).get('warm') === '0')
+        const warmMode = new URLSearchParams(location.search).get('warm');
+        if (warmMode === '0')
             return;
+        if (navigator.storage && navigator.storage.persist)
+            navigator.storage.persist().catch(function () {});
         setTimeout(function () {
             const chunkSize = startupChunkSize;
-            const manifest = startupManifest;            const set = new Set();
-            function addRange(offset, size) {
+            const manifest = startupManifest;
+            // 0: data/text/small models, 1: world IMGs, 2: animation/cutscene, 3: radio, 4: sound effects
+            const tiers = [[], [], [], [], []];
+            const seen = new Set();
+            function addRange(offset, size, tier) {
                 const first = Math.floor(offset / chunkSize);
                 const last = Math.floor((offset + size - 1) / chunkSize);
-                for (let i = first; i <= last; i++)
-                    set.add(i);
+                for (let i = first; i <= last; i++) {
+                    if (seen.has(i))
+                        continue;
+                    seen.add(i);
+                    tiers[tier].push(i);
+                }
             }
-            const coreImgs = new Set(['models/gta3.img', 'models/player.img', 'models/gta_int.img']);
             for (const entry of manifest.files) {
                 const path = entry[0].toLowerCase();
-                if (path.startsWith('data/') || path.startsWith('text/')) {
-                    addRange(entry[1], entry[2]);
-                } else if (path.startsWith('models/') && !path.endsWith('.img') && entry[2] < 32 * 1024 * 1024) {
-                    addRange(entry[1], entry[2]);
-                } else if (coreImgs.has(path)) {
-                    addRange(entry[1], Math.min(entry[2], 16 * 1024 * 1024));
-                }
+                if (path === '__gta_sa.wasm__')
+                    continue;  // fetched with the build's ?v= before start, so it is not this cache key
+                let tier = 2;
+                if (path.startsWith('data/') || path.startsWith('text/') || path.indexOf('/') < 0)
+                    tier = 0;
+                else if (path.startsWith('models/') && !path.endsWith('.img'))
+                    tier = 0;
+                else if (path === 'models/gta3.img' || path === 'models/gta_int.img' || path === 'models/player.img')
+                    tier = 1;
+                else if (path.startsWith('audio/streams/'))
+                    tier = 3;
+                else if (path.startsWith('audio/'))
+                    tier = 4;
+                addRange(entry[1], entry[2], tier);
             }
-            const indices = Array.from(set).sort(function (a, b) { return a - b; });
+            const indices = [];
+            const lastTier = warmMode === 'all' ? 4 : 2;
+            for (let tier = 0; tier <= lastTier; tier++) {
+                for (const index of tiers[tier])
+                    indices.push(index);
+            }
+            const total = indices.length;
             let at = 0;
-            let warmActive = 0;
+            let active = 0;
+            let done = 0;
+            window.__webandreasWarm = {total: total, done: 0, cached: 0};
+            function urlFor(index) {
+                return new URL('chunks/' + String(index).padStart(6, '0') + '.bin', location.href);
+            }
             function pump() {
-                if (at >= indices.length || cancelled || document.hidden)
+                if (cancelled || document.hidden)
                     return;
-                // do not compete with the game's own streaming reads during play; the read-ahead in chunkfs.js covers
-                // those, and the warmup resumes when the player returns to a menu
-                if (wantPointerLock) {
-                    setTimeout(pump, 1000);
-                    return;
-                }
-                while (warmActive < 2 && at < indices.length) {
+                // pointer lock covers gameplay; the read timestamp covers cutscenes, loading screens and menus that
+                // are streaming. While either says the game is busy, leave most of the link to its synchronous reads.
+                const gameActive = (typeof wantPointerLock !== 'undefined' && wantPointerLock) ||
+                    (window.__webandreasLastRead && performance.now() - window.__webandreasLastRead < 750);
+                const limit = gameActive ? 2 : 6;
+                while (active < limit && at < indices.length) {
                     const index = indices[at++];
-                    warmActive++;
-                    const name = String(index).padStart(6, '0') + '.bin';
-                    const url = new URL('chunks/' + name, location.href);
-                    const key = new Request(url);
-                    caches.open(CACHE).then(function (cache) {
-                        return cache.match(key).then(function (hit) {
-                            if (hit)
-                                return null;
-                            return fetch(url, {headers: {'x-webandreas-prefetch': '1'}}).then(function (response) {
-                                if (!response.ok)
-                                    throw new Error('warm chunk ' + index + ': HTTP ' + response.status);
-                                return response.arrayBuffer();
-                            });
+                    active++;
+                    fetch(urlFor(index), gameActive ? {priority: 'low'} : {})
+                        .then(function (response) {
+                            if (!response.ok)
+                                throw new Error('warm chunk ' + index + ': HTTP ' + response.status);
+                            return response.arrayBuffer();
+                        })
+                        .catch(function () {})
+                        .then(function () {
+                            active--;
+                            done++;
+                            if (window.__webandreasWarm)
+                                window.__webandreasWarm.done = done;
+                            pump();
                         });
-                    }).catch(function () {}).then(function () {
-                        warmActive--;
-                        setTimeout(pump, 40);
-                    });
                 }
             }
-            pump();
-        }, 3500);
+            document.addEventListener('visibilitychange', function () {
+                if (!document.hidden)
+                    pump();
+            });
+            // skip chunks already in the persistent cache: repeat visits start filling only what is still missing
+            caches.open(CACHE).then(function (cache) {
+                return cache.keys().then(function (keys) {
+                    const have = new Set(keys.map(function (request) { return request.url; }));
+                    const missing = indices.filter(function (index) { return !have.has(urlFor(index).href); });
+                    indices.length = 0;
+                    for (const index of missing)
+                        indices.push(index);
+                    window.__webandreasWarm.total = indices.length;
+                    window.__webandreasWarm.cached = have.size;
+                    pump();
+                });
+            }).catch(function () { pump(); });
+        }, 1000);
     }
 
     window.startAfterPreload = async function () {

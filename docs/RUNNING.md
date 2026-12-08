@@ -134,7 +134,8 @@ Any static host works if it sends COOP/COEP. The generated folder is gitignored;
 | `?touch=1` / `?touch=0` | Force touch controls on/off |
 | `?debug=1` | Show the debug diagnostic view |
 | `?preload=all` | Preload the entire packet archive into Cache Storage before starting |
-| `?warm=0` | Disable the background cache warmup (packet mode) |
+| `?warm=0` | Disable the background stream-ahead cache fill (packet mode) |
+| `?warm=all` | Also cache the 3.3 GB audio archive ahead of play |
 | `?opfs=1`, `?install=1` | Install the complete archive into OPFS for synchronous local reads |
 | `?trimtest=1` | Run the memory-reclaim pass every 15 swaps, for testing |
 
