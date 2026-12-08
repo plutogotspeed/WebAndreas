@@ -213,6 +213,7 @@ fs.writeFileSync(path.join(siteFolder, '_headers'), `/*
   Cache-Control: no-cache
 /chunks/*
   Cache-Control: public, max-age=31536000, immutable
+  Content-Type: text/plain
 /gta_sa.js
   Cache-Control: public, max-age=31536000, immutable
 `);
@@ -244,7 +245,8 @@ ${chunkIndex + 17} files.  Range requests are NOT needed.
 
 Cloudflare Pages (recommended, free)
 ------------------------------------
-The included _headers file sets the two headers and long caches for chunks.
+The included _headers file sets the two headers, long caches for chunks, and a
+text/plain Content-Type on chunks so Cloudflare Brotli-compresses the transfer.
 The chunk layout is unchanged from the previous build, so existing cached
 chunks are reused.  If you ever change the chunk size or archive layout,
 purge the chunk cache before deploying.  The site has ${chunkIndex + 17}

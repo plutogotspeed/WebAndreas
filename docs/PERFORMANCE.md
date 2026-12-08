@@ -16,6 +16,24 @@ The game worker never returns to its JavaScript event loop, so its own `fetch` c
 
 The service worker only caches, deduplicates in-flight downloads, and serves the immutable chunk files. It does not schedule game reads.
 
+## Compressed transfer
+
+The chunk files are binary, but `_headers` serves them as `Content-Type: text/plain` so Cloudflare Pages Brotli-compresses them on the wire. The chunk contents and the manifest do not change.
+
+Typical Brotli transfer sizes:
+
+| Data | Size |
+| :--- | :--- |
+| `gta3.img` | ~46% |
+| `player.img` | ~29% |
+| `anim/cuts.img` | ~64% |
+| `data/script` | ~30% |
+| audio streams | ~92% (little gain) |
+
+These are Cloudflare's on-the-fly ratios; a max-quality precompressed copy would be smaller. A random 1 MB miss in `gta3.img` now transfers about 0.48 MB, so the synchronous wait is roughly halved, and the 1.4 GB visual fill drops to about 0.65 GB. The service worker strips `Content-Encoding` and `Content-Length` before caching or returning a response: the Fetch API hands it the decoded body but keeps the encoding header, and a later Cache Storage hit could otherwise be decoded twice. The browser still decompresses the transfer normally.
+
+Hosts that ignore `_headers` still work; they just serve the chunks uncompressed.
+
 ## Direct folder mode (`httpfs.js`)
 
 The direct server answers HTTP Range requests. `httpfs.js`:

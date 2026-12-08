@@ -103,6 +103,8 @@ and serves `.wasm` as `application/wasm`.
 
 No Range support is needed in packet mode: the page reads fixed chunk files.
 
+The generated `_headers` also marks `/chunks/*` as `Content-Type: text/plain` with a long cache. Cloudflare Pages (and similar hosts) then Brotli/gzip the transfer; the chunk bytes and manifest are unchanged. A host that ignores `_headers` still works, just without compression.
+
 ## What must never be committed
 
 Do not commit any of the following to Git:

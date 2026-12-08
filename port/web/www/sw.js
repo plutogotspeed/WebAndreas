@@ -35,6 +35,23 @@ function chunkKey(url, path)
         : new Request(url.href);
 }
 
+// Chrome/Firefox give the service worker the decoded body but keep the Content-Encoding header. A Response cached or
+// returned like that can be decoded a second time by a later CacheStorage hit, so strip the encoding headers. The
+// compressed transfer still happens on the wire; only the response handed to the page/cache is clean.
+function cleanResponse(response)
+{
+    if (!response.headers.has('content-encoding'))
+        return response;
+    const headers = new Headers(response.headers);
+    headers.delete('content-encoding');
+    headers.delete('content-length');
+    return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: headers,
+    });
+}
+
 async function serve(request, url, path)
 {
     // the loader asks for the manifest with ?fresh=<timestamp> to bypass a
@@ -46,18 +63,18 @@ async function serve(request, url, path)
     const key = chunkKey(url, path);
     let hit = await cache.match(key);
     if (hit)
-        return hit;
+        return cleanResponse(hit);
 
     const pending = inflight.get(key.url);
     if (pending) {
         try { await pending; } catch (error) {}
         hit = await cache.match(key);
         if (hit)
-            return hit;
+            return cleanResponse(hit);
     }
 
     const promise = (async () => {
-        const response = await fetch(request);
+        const response = cleanResponse(await fetch(request));
         if (response.ok) {
             try {
                 // finish the cache write before another read can join this download
