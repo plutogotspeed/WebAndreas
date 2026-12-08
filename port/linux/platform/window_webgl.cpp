@@ -535,6 +535,37 @@ EM_JS(bool, gtasa_shadow_debug, (), {
 });
 extern "C" bool PortShadowDebug() { return gtasa_shadow_debug(); }
 
+EM_JS(int, gtasa_heap_bytes, (), {
+    return HEAPU8.length;
+});
+
+EM_JS(void, gtasa_trim_js_caches, (), {
+    if (typeof self.chunkfsTrimCache === 'function')
+        self.chunkfsTrimCache();
+    if (typeof self.httpfsTrimCache === 'function')
+        self.httpfsTrimCache();
+});
+
+extern void ES2TrimTexturePool();
+extern void emu_ShutdownImm();
+extern void _rwOpenGLIm2DClose();
+
+// Called from PortWindowSwap under memory pressure. These are the port's disposable caches/scratch buffers; active
+// textures, meshes and game resources are untouched.
+void PortRendererTrimCaches()
+{
+    if (framePixels)
+    {
+        free(framePixels);
+        framePixels = NULL;
+        framePixelsWidth = framePixelsHeight = 0;
+    }
+    gtasa_trim_js_caches();
+    ES2TrimTexturePool();
+    emu_ShutdownImm();
+    _rwOpenGLIm2DClose();
+}
+
 // ?nostencil=1: fall back to the texture shadows, to tell a stencil-shadow artifact from a texture-shadow one
 EM_JS(bool, gtasa_no_stencil, (), {
     return typeof location !== 'undefined' && location.search.indexOf('nostencil=1') >= 0;
@@ -678,6 +709,14 @@ void PortWindowSwap(bool vsync)
     // and it means a save made just before a reload has already reached the page's IndexedDB
     if (swaps % 30 == 0)
         gtasa_sync_user_files();
+    // Reclaim port-owned caches instead of restarting the whole worker. The game's live assets and renderer resources
+    // are not touched; only idle texture-pool entries, packet caches and CPU scratch buffers are dropped.
+    static unsigned int lastTrim;
+    if (gtasa_heap_bytes() > 600 * 1024 * 1024 && swaps - lastTrim >= 120)
+    {
+        lastTrim = swaps;
+        PortRendererTrimCaches();
+    }
     if (swaps % 15 == 0)
         gtasa_report_heap();
     swaps++;

@@ -125,6 +125,12 @@ ES2ResourceContainer::ES2ResourceContainer(unsigned int maxSize)
 ES2TextureContainer es2TexPool;
 bool es2TexPoolClosed;
 
+void ES2TrimTexturePool()
+{
+    // only unused resources live in the pool; active textures are owned by their RQTexture
+    es2TexPool.Cleanup();
+}
+
 void ES2InitTextures()
 {
     es2TexPoolClosed = false;

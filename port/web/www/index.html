@@ -697,11 +697,11 @@ function report(message)
     }
     if (message.type === 'heap') {
         boxes.heap.textContent = (message.bytes / 1048576).toFixed(0) + ' MB';
-        // A wasm heap heading for the 2 GB ceiling is what produces the browser's out-of-memory abort. Restart the
-        // worker once, while it is still alive, rather than let Chromium kill the tab.
-        if (message.bytes > 900 * 1024 * 1024 && !heapRestarting) {
+        // Emergency only: the window layer reclaims caches first. A restart this close to the 2 GB ceiling prevents
+        // the browser from killing the tab if the game's live asset heap still grows through the reclamation pass.
+        if (message.bytes > 1800 * 1024 * 1024 && !heapRestarting) {
             heapRestarting = true;
-            add('page: heap over 900 MB, restarting the game worker');
+            add('page: heap over 1800 MB, restarting the game worker');
             boxes.worker.textContent = 'memory reset';
             setTimeout(start, 1000);
         }

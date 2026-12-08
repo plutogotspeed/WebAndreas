@@ -412,5 +412,14 @@ function mountChunkFS(FS, mountpoint, options)
             throw error;
     }
     FS.mount(CHUNKFS, options, mountpoint);
+    // called by the window layer under memory pressure: release the in-memory packet cache and prefetch queues
+    self.chunkfsTrimCache = function ()
+    {
+        chunks.clear();
+        chunkOrder.length = 0;
+        prefetchQueue.length = 0;
+        prefetchQueued.clear();
+        prefetched.clear();
+    };
     return stats;
 }
