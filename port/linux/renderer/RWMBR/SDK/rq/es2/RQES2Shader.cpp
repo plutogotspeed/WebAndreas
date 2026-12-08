@@ -32,6 +32,16 @@ RQCompiledShader *GetCompiledShaderWithCode(const char *code, TDBArray<RQCompile
     return NULL;
 }
 
+int ES2CachedPixelShaderCount()
+{
+    return (int)pixelShaders.n();
+}
+
+int ES2CachedVertexShaderCount()
+{
+    return (int)vertexShaders.n();
+}
+
 static void RemoveCompiledShader(TDBArray<RQCompiledShader> &fromArray, GLuint shaderId)
 {
     for (unsigned int i = 0; i < fromArray.n(); i++)
@@ -151,6 +161,7 @@ void ES2Shader::InitializeAfterCompile()
 
 ES2Shader::~ES2Shader()
 {
+    --PortLivePrograms;
     if (activeShader == this)
     {
         activeShader = NULL;

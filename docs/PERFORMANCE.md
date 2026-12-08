@@ -95,6 +95,8 @@ The AudioWorklet only consumes the ring; it never blocks.
 
 The page presents finished `ImageBitmap`s on its own `requestAnimationFrame` loop. The worker's vsync'd swaps wait on a shared rAF counter, which paces the splash sequence without dropping its short fades.
 
+The worker keeps **one presented frame in flight**. The page acknowledges each frame after drawing it, and the worker will not call `transferToImageBitmap()` again until that acknowledgement arrives. Before this, a throttled or background page received a 60 Hz stream of bitmaps that it had to create and drop; the browser process could grow by gigabytes over a long session even though the game's own heap stayed flat. The page also closes each bitmap explicitly after transferring it to the canvas. With the acknowledgement, a hidden tab simply stops taking frames and long-session memory stays bounded.
+
 ## Tuning
 
 | Knob | Where | Default |

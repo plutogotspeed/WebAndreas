@@ -70,7 +70,7 @@
     }
 
     // the page's canvas is the display: the module makes its WebGL 2 context on it
-    async function start(canvas, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, userFiles, useOpfs)
+    async function start(canvas, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, frameAck, userFiles, useOpfs)
     {
         canvas.addEventListener('webglcontextlost', (event) => {
             event.preventDefault();
@@ -124,6 +124,7 @@
                 framePixels: framePixels,
                 debugFlag: debugFlag,
                 vsyncCounter: vsyncCounter,
+                frameAck: frameAck,
                 arguments: ['--data', dataRoot, '--user', userRoot]
                     .concat(frames ? ['--frames', frames] : [])
                     .concat(params.get('play') === '1' ? ['--play'] : [])
@@ -162,7 +163,8 @@
                 importScripts('gta_sa.js?v=' + encodeURIComponent(build),
                               'chunkfs.js?v=' + encodeURIComponent(build));
                 start(event.data.canvas, event.data.audioRing, event.data.inputRing, event.data.framePixels,
-                      event.data.debugFlag, event.data.vsyncCounter, event.data.savedUser, event.data.opfs)
+                      event.data.debugFlag, event.data.vsyncCounter, event.data.frameAck, event.data.savedUser,
+                      event.data.opfs)
                     .catch((error) => post({type: 'error', text: (error && error.stack) || String(error)}));
             }
         };

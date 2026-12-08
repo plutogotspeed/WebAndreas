@@ -428,6 +428,15 @@ EM_JS(void, gtasa_present_frame, (int force), {
     if (!force && now - (Module['lastPresent'] || 0) < 1000.0 / 60.0)
         return;
     Module['lastPresent'] = now;
+    // One frame in flight: the page acknowledges each presented frame. If it is throttled or hidden, do not keep
+    // taking new ImageBitmaps (the long-session memory growth came from a 60 Hz bitmap stream with no consumer).
+    const ack = Module['frameAck'];
+    if (ack) {
+        if (Module['framesPosted'] === undefined)
+            Module['framesPosted'] = 0;
+        if (Module['framesPosted'] - Atomics.load(ack, 0) >= 1)
+            return;
+    }
     let bitmap;
     try {
         bitmap = canvas.transferToImageBitmap();
@@ -435,6 +444,8 @@ EM_JS(void, gtasa_present_frame, (int force), {
         return;
     }
     postMessage({type: 'frame', bitmap: bitmap}, [bitmap]);
+    if (ack)
+        Module['framesPosted']++;
 });
 
 // A vsync'd swap waits for the page's next animation frame. presentFrame() (www/index.html) increments the shared
@@ -525,8 +536,25 @@ EM_JS(bool, gtasa_fast_present, (), {
 });
 
 // the wasm heap's size, reported to the page every few hundred swaps; a growing one is a leak long before it aborts
-EM_JS(void, gtasa_report_heap, (), {
-    postMessage({type: 'heap', bytes: HEAPU8.length});
+// live renderer objects, for the memory diagnostics (defined here, updated by the renderer)
+unsigned int PortLiveTextures;
+unsigned int PortPooledTextures;
+unsigned int PortLiveVertexBuffers;
+unsigned int PortLiveIndexBuffers;
+unsigned int PortLivePrograms;
+double PortTextureBytes;
+double PortVertexBufferBytes;
+double PortIndexBufferBytes;
+extern int ES2CachedPixelShaderCount();
+extern int ES2CachedVertexShaderCount();
+
+EM_JS(void, gtasa_report_heap, (int textures, int pooled, int vertexBuffers, int indexBuffers, int programs,
+                                int pixelShaders, int vertexShaders, double textureBytes, double vertexBytes,
+                                double indexBytes), {
+    postMessage({type: 'heap', bytes: HEAPU8.length, textures: textures, pooled: pooled,
+                 vertexBuffers: vertexBuffers, indexBuffers: indexBuffers, programs: programs,
+                 pixelShaders: pixelShaders, vertexShaders: vertexShaders, textureBytes: textureBytes,
+                 vertexBytes: vertexBytes, indexBytes: indexBytes});
 });
 
 // ?shadowdebug=1: draw the real-time shadow camera textures at the top left, for checking their masks
@@ -727,7 +755,9 @@ void PortWindowSwap(bool vsync)
         PortRendererTrimCaches();
     }
     if (swaps % 15 == 0)
-        gtasa_report_heap();
+        gtasa_report_heap(PortLiveTextures, PortPooledTextures, PortLiveVertexBuffers, PortLiveIndexBuffers,
+                          PortLivePrograms, ES2CachedPixelShaderCount(), ES2CachedVertexShaderCount(),
+                          PortTextureBytes, PortVertexBufferBytes, PortIndexBufferBytes);
     swaps++;
 }
 

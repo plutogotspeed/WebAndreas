@@ -200,6 +200,8 @@ struct ES2MatrixBinding : public ES2RQShaderBinding
     }
 };
 
+extern unsigned int PortLivePrograms;
+
 class ES2Shader : public RQShader
 {
 public:
@@ -226,6 +228,7 @@ public:
           fullProgram(0),
           flags(0)
     {
+        ++PortLivePrograms;
     }
     virtual ~ES2Shader();
     bool Build(const char *pCode, const char *vCode);

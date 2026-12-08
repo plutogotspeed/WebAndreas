@@ -134,6 +134,10 @@ const debugWords = new Int32Array(debugFlag);
 // frames inside one 16.7 ms interval and the page only ever sees the last one.
 const vsyncRing = new SharedArrayBuffer(4);
 const vsyncCounter = new Int32Array(vsyncRing);
+// One frame in flight: the worker only takes another ImageBitmap after the page has presented the last one. Without
+// this, a throttled/hidden page leaves the worker posting 60 bitmaps a second that are created and dropped, which
+// grows the GPU process by gigabytes over a long session.
+const frameAck = new Int32Array(new SharedArrayBuffer(4));
 let debugOn = debugDiagnostic;
 
 // Input, the same way: the game's worker never returns to its JavaScript event loop, so a posted message would wait
@@ -587,6 +591,9 @@ function drawFrame(bitmap)
     }
     if (displayContext.transferFromImageBitmap) {
         displayContext.transferFromImageBitmap(bitmap);
+        // transferFromImageBitmap consumes the bitmap, but closing it explicitly makes the release definite on
+        // browsers whose canvas wrapper keeps the backing texture alive (the long-session GPU-memory growth)
+        try { bitmap.close(); } catch (error) {}
     } else {
         displayContext.drawImage(bitmap, 0, 0);
         bitmap.close();
@@ -602,13 +609,12 @@ let wantPointerLock = false;
 let currentState = '';
 let presented;
 // Present at the page's next paint, not the moment the worker's message arrives: a bitmap copied into the visible
-// canvas mid-refresh can show a strip of the previous frame at the top. One pending frame is enough (older ones are
-// dropped, as the worker's 30 Hz cap is already ahead of most gameplay frame rates).
+// canvas mid-refresh can show a strip of the previous frame at the top. One pending frame is enough; the worker keeps
+// at most one unacknowledged frame in flight, so a throttled page cannot accumulate bitmaps.
 let pendingFrame = null;
 let pendingPixels = null;
 function presentFrame()
 {
-    Atomics.add(vsyncCounter, 0, 1);
     requestAnimationFrame(presentFrame);
     if (pendingPixels) {
         const pixels = pendingPixels;
@@ -621,13 +627,16 @@ function presentFrame()
         const context = screen.getContext('2d');
         context.putImageData(new ImageData(pixels.data, pixels.width, pixels.height), 0, 0);
         presented++;
-        return;
+        Atomics.add(frameAck, 0, 1);
+    } else if (pendingFrame) {
+        const bitmap = pendingFrame;
+        pendingFrame = null;
+        presented++;
+        drawFrame(bitmap);
+        Atomics.add(frameAck, 0, 1);
     }
-    if (!pendingFrame) return;
-    const bitmap = pendingFrame;
-    pendingFrame = null;
-    presented++;
-    drawFrame(bitmap);
+    // after presenting (and acknowledging) this frame, let the worker take the next one
+    Atomics.add(vsyncCounter, 0, 1);
 }
 requestAnimationFrame(presentFrame);
 // Read-ahead lives on the page, not in the game worker: the worker's main loop never yields, so its fetch-promise
@@ -699,6 +708,7 @@ function report(message)
         return;
     }
     if (message.type === 'heap') {
+        window.__webandreasHeap = message;
         boxes.heap.textContent = (message.bytes / 1048576).toFixed(0) + ' MB';
         // Emergency only: the window layer reclaims caches first. A restart this close to the 2 GB ceiling prevents
         // the browser from killing the tab if the game's live asset heap still grows through the reclamation pass.
@@ -914,7 +924,7 @@ async function start()
         }
     };
     debugWrap.style.display = 'none';
-    worker.postMessage({canvas: offscreen, audioRing, inputRing, framePixels, debugFlag, vsyncCounter,
+    worker.postMessage({canvas: offscreen, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, frameAck,
                         opfs: !!window.__webandreasOpfs, savedUser}, [offscreen]);
 }
 

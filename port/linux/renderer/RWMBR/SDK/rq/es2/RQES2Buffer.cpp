@@ -2,6 +2,11 @@
 #include "RQES2.h"
 #include "../RQBuffer.h"
 
+extern unsigned int PortLiveVertexBuffers;
+extern unsigned int PortLiveIndexBuffers;
+extern double PortVertexBufferBytes;
+extern double PortIndexBufferBytes;
+
 bool invalidateActiveAttribs;
 
 // WebGL draws only from buffers: a client-side (CPU) array is uploaded into a scratch buffer, and the pointers
@@ -56,11 +61,17 @@ public:
         : size(0),
           bufferId(0)
     {
+        ++PortLiveVertexBuffers;
     }
-    ~ES2VertexBuffer() {}
+    ~ES2VertexBuffer()
+    {
+        --PortLiveVertexBuffers;
+        PortVertexBufferBytes -= (double)size;
+    }
 
     void SetData(const void *data, unsigned int withSize)
     {
+        PortVertexBufferBytes += (double)withSize - size;
         size = withSize;
         glBufferData(GL_ARRAY_BUFFER, withSize, data, GL_STATIC_DRAW);
     }
@@ -197,11 +208,17 @@ public:
           size(0),
           bufferId(0)
     {
+        ++PortLiveIndexBuffers;
     }
-    ~ES2IndexBuffer() {}
+    ~ES2IndexBuffer()
+    {
+        --PortLiveIndexBuffers;
+        PortIndexBufferBytes -= (double)size;
+    }
 
     void SetData(const void *data, unsigned int withSize)
     {
+        PortIndexBufferBytes += (double)withSize - size;
         size = withSize;
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, withSize, data, GL_STATIC_DRAW);
     }

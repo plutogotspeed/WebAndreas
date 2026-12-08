@@ -7,6 +7,10 @@
 #include "../../../../OSWrapper/OS_BASE/OS/OSSystem.h"
 #include "../../../../glue/renderer_glue.h"  // PC: rqTextureFromBackBuffer
 
+extern unsigned int PortLiveTextures;
+extern unsigned int PortPooledTextures;
+extern double PortTextureBytes;
+
 // defined in src/texdb/batexdb_runtime.cpp
 bool IsLowSpecDevice();
 // shutdown cleanup, defined in RQES2Buffer.cpp and RQES2Shader.cpp
@@ -70,6 +74,7 @@ GLuint ES2ResourceContainer::GetResource(unsigned int size)
             GLuint ret = availableResources[i].id;
             curSize -= size;
             availableResources.RemoveUnordered(i);
+            PortPooledTextures = availableResources.n();
             return ret;
         }
     }
@@ -80,6 +85,7 @@ GLuint ES2ResourceContainer::GetResource(unsigned int size)
             GLuint ret = availableResources[i].id;
             curSize -= availableResources[i].resourceSize;
             availableResources.RemoveUnordered(i);
+            PortPooledTextures = availableResources.n();
             return ret;
         }
     }
@@ -100,12 +106,14 @@ void ES2ResourceContainer::PutResource(GLuint id, unsigned int size)
         curSize -= availableResources[toDelete].resourceSize;
         DeleteResource(availableResources[toDelete].id);
         availableResources.RemoveUnordered(toDelete);
+        PortPooledTextures = availableResources.n();
     }
     curSize += size;
     ES2Resource newResource;
     newResource.resourceSize = size;
     newResource.id = id;
     availableResources.Add(newResource);
+    PortPooledTextures = availableResources.n();
 }
 
 void ES2ResourceContainer::Cleanup()
@@ -114,6 +122,7 @@ void ES2ResourceContainer::Cleanup()
     for (int i = 0; i < availableResources.n(); i++)
         DeleteResource(availableResources[i].id);
     availableResources.Clear();
+    PortPooledTextures = 0;
 }
 
 ES2ResourceContainer::ES2ResourceContainer(unsigned int maxSize)
@@ -183,15 +192,21 @@ public:
         : RQTexture(f, w, h, mips),
           texID(0)
     {
+        ++PortLiveTextures;
+        PortTextureBytes += (double)GetTextureSize(w, h, f);
     }
     ES2Texture(RQRenderTarget *forTarget, unsigned int w, unsigned int h)
         : RQTexture(GetES2TargetFormat(forTarget), w, h, false),
           texID(0)
     {
+        ++PortLiveTextures;
+        PortTextureBytes += (double)GetTextureSize(w, h, GetES2TargetFormat(forTarget));
         target = forTarget;
     }
     virtual ~ES2Texture()
     {
+        --PortLiveTextures;
+        PortTextureBytes -= (double)GetTextureSize(width, height, format);
         for (unsigned int i = 0; i < 8; i++)
         {
             if (boundTextures[i] == texID && boundTextures[i])
