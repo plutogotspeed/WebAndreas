@@ -21,7 +21,7 @@ function mountHTTPFS(FS, mountpoint, options)
     // the guest's open flags, as Emscripten hands them to a stream: O_RDONLY is 0, so any of these means a write
     var O_WRONLY = 1, O_RDWR = 2, O_CREAT = 64, O_TRUNC = 512, O_APPEND = 1024;
     var CHUNK = 512 * 1024;  // what one Range request fetches: the CD stream reads 2 KB at a time, so this is 256 of them
-    var CHUNKS = 128;        // chunks kept across files (64 MB)
+    var CHUNKS = 64;         // chunks kept across files (32 MB)
     var PREFETCH_AHEAD = 8;  // chunks (~4 MB) kept warm ahead of a sequential read
     var PREFETCH_ACTIVE = 2;
 

@@ -663,7 +663,15 @@ void PortWindowSwap(bool vsync)
         ClearCanvasForNextFrame();
     }
     if (vsync)
-        gtasa_wait_vsync();
+    {
+        // Pace only if this frame finished inside the refresh interval. A slow frame must not be delayed again to the
+        // following rAF: that turns a 50 fps game into a stuttering 30 fps one.
+        const double now = emscripten_get_now();
+        static double lastVsync = 0.0;
+        if (lastVsync == 0.0 || now - lastVsync < 1000.0 / 60.0)
+            gtasa_wait_vsync();
+        lastVsync = emscripten_get_now();
+    }
     if (PortTraceOn() && swaps < 3)
         fprintf(stderr, "window: commit %d, then GL error %d\n", result, (int)glGetError());
     // saves and settings are small and written rarely: a stat walk twice a second costs nothing next to the frame,

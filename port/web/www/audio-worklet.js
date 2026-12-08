@@ -2,7 +2,7 @@
 // the worker writes interleaved stereo int16 into, which this copies into the AudioContext's output.
 //
 // A worklet's process() may not block, so an empty ring is silence, not a wait: the game tops the ring up from its
-// frame loop (340 ms of it now), which leaves room for a slow frame. The header's words: read frames, write frames,
+// frame loop (510 ms of it now), which leaves room for a slow frame. The header's words: read frames, write frames,
 // capacity frames, sample rate, underruns, pushes, and the peak of the last block played.
 class GtasaMixer extends AudioWorkletProcessor
 {

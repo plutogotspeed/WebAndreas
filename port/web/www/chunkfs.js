@@ -80,10 +80,10 @@ function mountChunkFS(FS, mountpoint, options)
     // the guest's open flags, as Emscripten hands them to a stream: O_RDONLY is 0, so any of these means a write
     var O_WRONLY = 1, O_RDWR = 2, O_CREAT = 64, O_TRUNC = 512, O_APPEND = 1024;
     var CHUNK = options.manifest.chunkSize;
-    var CHUNKS = 256;  // chunks kept across files (256 MB at 1 MB chunks)
-    // bounded on memory-constrained devices; 96 MB still covers the startup and radio windows
+    var CHUNKS = 96;  // chunks kept across files (96 MB at 1 MB chunks)
+    // bounded on memory-constrained devices; 64 MB still covers the startup and radio windows
     if (typeof navigator !== 'undefined' && navigator.deviceMemory && navigator.deviceMemory <= 4)
-        CHUNKS = 96;
+        CHUNKS = 64;
 
     var base = options.url;
     var stats = {requests: 0, bytes: 0, cacheHits: 0, files: options.manifest.files.length};
@@ -183,9 +183,11 @@ function mountChunkFS(FS, mountpoint, options)
         }
     }
 
-    function prefetchAhead(index)
+    function prefetchAhead(index, filePath)
     {
-        var high = Math.min(index + PREFETCH_AHEAD, lastChunk);
+        // radio tracks are consumed continuously: keep more of the track ahead of the read than a model/texture file
+        var ahead = filePath && filePath.indexOf('audio/') === 0 ? 64 : PREFETCH_AHEAD;
+        var high = Math.min(index + ahead, lastChunk);
         if (prefetchQueue.length) {
             var kept = [];
             for (var i = 0; i < prefetchQueue.length; i++) {
@@ -206,9 +208,9 @@ function mountChunkFS(FS, mountpoint, options)
         pumpPrefetch();
     }
 
-    function chunkAt(index)
+    function chunkAt(index, filePath)
     {
-        prefetchAhead(index);
+        prefetchAhead(index, filePath);
         var found = chunks.get(index);
         if (found) {
             stats.cacheHits++;
@@ -231,7 +233,7 @@ function mountChunkFS(FS, mountpoint, options)
         while (done < length) {
             var at = data.offset + position + done;
             var index = Math.floor(at / CHUNK);
-            var chunk = chunkAt(index);
+            var chunk = chunkAt(index, data.lower);
             var within = at - index * CHUNK;
             if (within >= chunk.length)
                 throw new FS.ErrnoError(EIO);

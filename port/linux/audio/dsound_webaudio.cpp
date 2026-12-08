@@ -54,7 +54,7 @@ namespace {
 
 const int kRingHeader = 8;          // Int32 words before the samples
 const int kRingSampleRate = 48000;  // PC's primary format
-const int kTargetFrames = 16384;     // what Service tries to keep buffered (~340 ms)
+const int kTargetFrames = 24576;     // what Service tries to keep buffered (~510 ms)
 const int kMixSlice = 4096;         // one mix call's most, so a frame never mixes for long
 
 // The ring's state, as the worklet keeps it: how many frames are buffered and its capacity (0: no ring). The page's

@@ -111,7 +111,7 @@ const boxes = {
 // header's words, then interleaved stereo int16. Nothing drains the ring until the player clicks (a Web Audio
 // context needs a gesture), so the game's mixer finds it full and waits: the click empties it and the sound starts.
 // One buffer for the page's life, so a restart keeps the sound on
-const ringFrames = 32768;  // ~680 ms at 48 kHz
+const ringFrames = 65536;  // ~1.36 s at 48 kHz
 const audioRing = new SharedArrayBuffer(32 + ringFrames * 2 * 2);
 const ringHeader = new Int32Array(audioRing, 0, 8);
 ringHeader.set([0, 0, ringFrames, 48000]);

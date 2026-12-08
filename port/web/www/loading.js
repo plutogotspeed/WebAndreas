@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 /*
  * The static build's loading screen: the page preloads the wasm engine (or the
@@ -348,8 +348,7 @@
             return;
         setTimeout(function () {
             const chunkSize = startupChunkSize;
-            const manifest = startupManifest;
-            const set = new Set();
+            const manifest = startupManifest;            const set = new Set();
             function addRange(offset, size) {
                 const first = Math.floor(offset / chunkSize);
                 const last = Math.floor((offset + size - 1) / chunkSize);
@@ -379,7 +378,7 @@
                     setTimeout(pump, 1000);
                     return;
                 }
-                while (warmActive < 3 && at < indices.length) {
+                while (warmActive < 2 && at < indices.length) {
                     const index = indices[at++];
                     warmActive++;
                     const name = String(index).padStart(6, '0') + '.bin';
@@ -402,7 +401,7 @@
                 }
             }
             pump();
-        }, 2500);
+        }, 3500);
     }
 
     window.startAfterPreload = async function () {
