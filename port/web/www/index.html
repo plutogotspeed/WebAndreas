@@ -629,6 +629,42 @@ function presentFrame()
     drawFrame(bitmap);
 }
 requestAnimationFrame(presentFrame);
+// Read-ahead lives on the page, not in the game worker: the worker's main loop never yields, so its fetch-promise
+// callbacks can starve. The page can keep fetching chunks while the worker is blocked in a synchronous read.
+const prefetchSeen = new Set();
+const prefetchQueue = [];
+let prefetchActive = 0;
+function pumpPrefetch()
+{
+    while (prefetchActive < 3 && prefetchQueue.length) {
+        const index = prefetchQueue.shift();
+        prefetchActive++;
+        const name = String(index).padStart(6, '0') + '.bin';
+        const url = new URL('chunks/' + name, location.href);
+        fetch(url, {headers: {'x-webandreas-prefetch': '1'}})
+            .then((response) => {
+                if (!response.ok)
+                    throw new Error('prefetch HTTP ' + response.status);
+                return response.arrayBuffer();
+            })
+            .catch(() => { prefetchSeen.delete(index); })
+            .then(() => {
+                prefetchActive--;
+                pumpPrefetch();
+            });
+    }
+}
+function queuePrefetch(start, count)
+{
+    for (let i = 0; i < count; i++) {
+        const index = start + i;
+        if (index < 0 || prefetchSeen.has(index))
+            continue;
+        prefetchSeen.add(index);
+        prefetchQueue.push(index);
+    }
+    pumpPrefetch();
+}
 function report(message)
 {
     if (message.type === 'pixels') {
@@ -694,6 +730,10 @@ function report(message)
     }
     if (message.type === 'cursor') {
         screen.style.cursor = message.show ? 'default' : 'none';
+        return;
+    }
+    if (message.type === 'prefetch') {
+        queuePrefetch(message.start, message.count);
         return;
     }
     if (message.type === 'out') { add(message.text); return; }

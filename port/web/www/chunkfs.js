@@ -236,7 +236,12 @@ function mountChunkFS(FS, mountpoint, options)
             stats.cacheHits++;
             return opfsChunkLength === CHUNK ? opfsScratch : opfsScratch.subarray(0, opfsChunkLength);
         }
-        prefetchAhead(index, filePath);
+        // The game worker never returns to its event loop, so promise callbacks here can starve. The page owns the
+        // read-ahead scheduler instead; it can fetch while this worker is blocked in the synchronous read.
+        var ahead = filePath && filePath.indexOf('audio/') === 0 ? 64 : 32;
+        try {
+            self.postMessage({type: 'prefetch', start: index + 1, count: ahead});
+        } catch (error) {}
         var found = chunks.get(index);
         if (found) {
             stats.cacheHits++;
