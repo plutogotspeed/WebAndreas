@@ -582,6 +582,7 @@ EM_JS(void, gtasa_trim_js_caches, (), {
 extern void ES2TrimTexturePool();
 extern void emu_ShutdownImm();
 extern void _rwOpenGLIm2DClose();
+extern void PortCleoUpdate();
 
 // Called from PortWindowSwap under memory pressure. These are the port's disposable caches/scratch buffers; active
 // textures, meshes and game resources are untouched.
@@ -758,6 +759,7 @@ void PortWindowSwap(bool vsync)
         gtasa_report_heap(PortLiveTextures, PortPooledTextures, PortLiveVertexBuffers, PortLiveIndexBuffers,
                           PortLivePrograms, ES2CachedPixelShaderCount(), ES2CachedVertexShaderCount(),
                           PortTextureBytes, PortVertexBufferBytes, PortIndexBufferBytes);
+    PortCleoUpdate();
     swaps++;
 }
 

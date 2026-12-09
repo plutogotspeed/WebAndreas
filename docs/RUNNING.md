@@ -125,7 +125,9 @@ On first load the page shows the San Andreas-style WebAndreas launcher before th
   - **Source**: on the hosted build, opens the source-server address panel; on the direct-folder page it uses the files served by `server.js`.
 - **MODS** opens the mod manager. It accepts loose files, folders, and zip archives. Matching game paths are served from the mod overlay instead of the archive; new loose files are added to the virtual file system. Mods persist in IndexedDB.
 
-Files inside an IMG archive cannot be replaced by the overlay because the game reads IMG entries by offset; repack the IMG for those. ASI/CLEO plugins and ModLoader itself are Windows binaries and cannot execute inside the wasm port.
+Put CLEO scripts in `cleo/` inside a mod zip/folder (`.cs`, `.cs3`, `.cs4`, `.cleo`). The port has an experimental CLEO core: vanilla SCM commands run through the game VM, and the core handles the CLEO end and integer-math commands. It does not run native CLEO plugins or map arbitrary PC memory addresses (`0A8C`/`0A8D`); unsupported custom opcodes stop that script with a log line.
+
+Files inside an IMG archive cannot be replaced by the overlay because the game reads IMG entries by offset; repack the IMG for those. ASI and ModLoader plugins are Windows binaries and cannot execute inside the wasm port.
 
 The launcher's background photographs are optional local art: put them in `port/web/www/launcher/` (the generated site copies that folder) and they cross-fade behind the menu. They are not part of the source repository.
 
