@@ -172,6 +172,7 @@ copyFile(path.join(wwwFolder, 'webandreas.png'), path.join(siteFolder, 'webandre
 copyFile(path.join(wwwFolder, 'pricedown.ttf'), path.join(siteFolder, 'pricedown.ttf'));
 copyFile(path.join(wwwFolder, 'pricedown-license.txt'), path.join(siteFolder, 'pricedown-license.txt'));
 copyFile(path.join(wwwFolder, 'logo.webm'), path.join(siteFolder, 'logo.webm'));
+copyFile(path.join(wwwFolder, 'gps.lua'), path.join(siteFolder, 'gps.lua'));
 // Launcher background art is optional and intentionally not part of the source repository (it is game art). If the
 // www/launcher/ folder exists, copy it into the site; the launcher falls back to its CSS skyline when it does not.
 const launcherArt = path.join(wwwFolder, 'launcher');
