@@ -264,11 +264,16 @@ EM_JS(void, gtasa_cursor_visible, (int show), {
 // Per-frame key state for the MoonLoader-compatible Lua runtime. The game receives translated RsKeyCodes; a Lua script
 // asks in Windows virtual-key numbers, which the runtime maps back before reading this.
 static bool PortKeyState[2048];
+static int PortMouseX;
+static int PortMouseY;
 
 extern "C" bool PortMoonLoaderKeyState(int code)
 {
     return code >= 0 && code < 2048 && PortKeyState[code];
 }
+
+extern "C" int PortImGuiMouseX() { return PortMouseX; }
+extern "C" int PortImGuiMouseY() { return PortMouseY; }
 
 // the DOM's KeyboardEvent.code names, as the game's RsKeyCodes (skeleton.h)
 static int TranslateWebKey(const char *key)
@@ -354,7 +359,9 @@ bool PortWindowPollEvent(PortEvent *event)
             event->key = code;
             return true;
         }
-        case 3:  // the absolute mouse position, for the menus
+        case 3:  // the absolute mouse position, for the menus and the ImGui overlay
+            PortMouseX = x;
+            PortMouseY = y;
             event->type = PORT_EVENT_MOUSE_MOVE;
             event->x = x;
             event->y = y;
@@ -597,6 +604,7 @@ extern void emu_ShutdownImm();
 extern void _rwOpenGLIm2DClose();
 extern void PortCleoUpdate();
 extern void PortMoonLoaderUpdate();
+extern "C" void PortImGuiFrame(int width, int height);
 
 // Called from PortWindowSwap under memory pressure. These are the port's disposable caches/scratch buffers; active
 // textures, meshes and game resources are untouched.
@@ -707,6 +715,7 @@ void PortWindowSwap(bool vsync)
         }
         draws = arrays = clears = 0;
     }
+    PortImGuiFrame(canvasWidth, canvasHeight);
     int result = emscripten_webgl_commit_frame();
     if (!gtasa_present_disabled()) {
         // transferToImageBitmap() snapshots the canvas, not the GL command stream: without a sync the page can get

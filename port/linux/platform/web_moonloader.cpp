@@ -39,6 +39,7 @@ extern "C" {
 #include "Vehicles/Vehicle.h"
 
 extern "C" bool PortMoonLoaderKeyState(int code);
+extern "C" void MoonImGuiRegister(lua_State *L);
 void MoonMapGeneratedAddresses();
 
 namespace {
@@ -1244,6 +1245,7 @@ void MoonRegisterApi(lua_State *L, MoonScript *script)
     lua_register(L, "getStructFloatElement", lua_memory_getstructfloat);
     lua_register(L, "setStructFloatElement", lua_memory_setstructfloat);
     luaL_register(L, "memory", moon_memory_lib);
+    MoonImGuiRegister(L);
 
     MoonSetPlayerGlobals(L);
     if (luaL_dostring(L, "package.path = '/game/moonloader/?.lua;/game/moonloader/?/init.lua;"

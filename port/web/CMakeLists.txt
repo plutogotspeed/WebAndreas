@@ -155,6 +155,18 @@ add_library(gtasa_lua OBJECT ${LUA_SOURCES})
 target_include_directories(gtasa_lua PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/lua)
 target_compile_options(gtasa_lua PRIVATE -w -std=gnu99 -pthread)
 
+# Dear ImGui and its OpenGL3 renderer, drawing into the game's WebGL 2 context before the canvas commit. The Lua
+# MoonLoader layer will provide the widgets; this object library is the renderer and frame plumbing.
+set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/imgui)
+add_library(gtasa_imgui OBJECT
+  ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp ${IMGUI_DIR}/imgui_tables.cpp
+  ${IMGUI_DIR}/imgui_widgets.cpp ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
+  ${LINUX_PORT}/platform/web_imgui.cpp ${LINUX_PORT}/platform/web_imgui_lua.cpp)
+target_include_directories(gtasa_imgui PRIVATE ${IMGUI_DIR} ${IMGUI_DIR}/backends
+                           ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/lua ${LINUX_PORT}/platform)
+target_compile_definitions(gtasa_imgui PRIVATE IMGUI_IMPL_OPENGL_ES2)
+target_compile_options(gtasa_imgui PRIVATE -w -std=gnu++11 -pthread)
+
 # The renderer (phase 3, docs/web-port.md#it-renders-2026-12-05-phase-3): the Linux port's renderer/ — Android's RWMBR GL ES 2 driver
 # (driver/mbr, rq, rq/es2, gl2toes2), its world and Im3D pipelines (world/pipe/p2/mbr, src/pipe/p2/mbr), its skin2 and
 # matfx pipelines (plugin/skin2/mbr, plugin/matfx/mbr) and PC's custom building/car pipelines (renderer/pipes/) — on
@@ -244,7 +256,7 @@ endforeach()
 set_source_files_properties(${LINUX_PORT}/platform/web_moonloader_addresses.cpp PROPERTIES COMPILE_OPTIONS "-ferror-limit=200")
 add_executable(gta_sa $<TARGET_OBJECTS:gtasa_game> $<TARGET_OBJECTS:gtasa_renderware>
                $<TARGET_OBJECTS:gtasa_thirdparty> $<TARGET_OBJECTS:gtasa_lua>
-               $<TARGET_OBJECTS:gtasa_platform> ${RENDERER_OBJECTS})
+               $<TARGET_OBJECTS:gtasa_imgui> $<TARGET_OBJECTS:gtasa_platform> ${RENDERER_OBJECTS})
 set_target_properties(gta_sa PROPERTIES LINKER_LANGUAGE CXX SUFFIX ".js")
 target_link_libraries(gta_sa PRIVATE gtasa_web_flags)
 
