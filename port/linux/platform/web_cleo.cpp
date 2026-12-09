@@ -1,7 +1,7 @@
 // Experimental CLEO script loader for the web port.
 //
 // Native ASI/CLEO DLLs are Windows x86 code and cannot run in wasm. Compiled CLEO scripts are SCM bytecode, which the
-// game's own script VM can execute; this file loads `.cs`/`.cs3`/`.cs4`/`.cleo` files from /game/cleo and drives them
+// game's own script VM can execute; this file loads `.cs`/`.cs3`/`.cs4` files from /game/cleo and drives them
 // one command at a time. Vanilla SCM commands go through CRunningScript::ProcessOneCommand; the CLEO command range is
 // handled here.
 //
@@ -67,7 +67,7 @@ EM_JS(int, gtasa_cleo_script_count, (), {
                 // cleo/ and its cleo3/cleo4 subfolders, one level deep
                 if (depth < 1)
                     scan(path, depth + 1);
-            } else if (/\.(cs|cs3|cs4|cleo)$/i.test(name)) {
+            } else if (/\.(cs|cs3|cs4)$/i.test(name)) {
                 found.push(path);
             }
         }

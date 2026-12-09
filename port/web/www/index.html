@@ -1543,8 +1543,9 @@ function normalizeModPath(raw)
         const loose = MOD_LOOSE[parts.join('/').toLowerCase()];
         if (loose)
             return loose;
-        // CLEO compiled scripts are loaded by the port's experimental .cs runtime.
-        if (/\.(cs|cs3|cs4|cleo)$/i.test(parts[parts.length - 1]))
+        // CLEO compiled scripts are loaded by the port's experimental .cs runtime. `.cleo` is a native plugin DLL,
+        // not a script, so it stays skipped.
+        if (/\.(cs|cs3|cs4)$/i.test(parts[parts.length - 1]))
             return 'cleo/' + parts[parts.length - 1].toLowerCase();
         return null;
     }
@@ -1603,11 +1604,25 @@ async function readZip(file)
     return entries;
 }
 
+// `.cleo`, `.asi` and `.dll` are native x86 plugin binaries, not scripts; `.sp`/`.fp` are plugin modules some mods
+// ship (the First Person Mod, for example). They are listed in the import result so a native-only mod does not look
+// like a half-working asset mod.
+const NATIVE_MOD_FILE = /\.(asi|cleo|dll|exe|fp|sp)$/i;
+
 async function importModFiles(fileList)
 {
     const files = Array.from(fileList || []);
     let added = 0;
     let skipped = 0;
+    const nativeSkipped = [];
+    const otherSkipped = [];
+    const skipName = (name) => {
+        skipped++;
+        const base = String(name || '').split('/').pop();
+        if (!base)
+            return;
+        (NATIVE_MOD_FILE.test(base) ? nativeSkipped : otherSkipped).push(base);
+    };
     setModNote('Reading ' + files.length + ' item(s)...');
     for (const file of files) {
         try {
@@ -1616,16 +1631,17 @@ async function importModFiles(fileList)
                 for (const entry of entries) {
                     const path = normalizeModPath(entry.path);
                     if (!path) {
-                        skipped++;
+                        skipName(entry.path);
                         continue;
                     }
                     await saveMod(path, entry.data);
                     added++;
                 }
             } else {
-                const path = normalizeModPath(file.webkitRelativePath || file.name);
+                const name = file.webkitRelativePath || file.name;
+                const path = normalizeModPath(name);
                 if (!path) {
-                    skipped++;
+                    skipName(name);
                     continue;
                 }
                 await saveMod(path, new Uint8Array(await file.arrayBuffer()));
@@ -1637,7 +1653,17 @@ async function importModFiles(fileList)
         }
     }
     renderMods();
-    setModNote(added + ' file(s) added' + (skipped ? ', ' + skipped + ' skipped (put loose DFF/TXD inside a matching folder or zip)' : '') + '.');
+    let note = added + ' file(s) added';
+    if (skipped) {
+        const names = nativeSkipped.concat(otherSkipped);
+        const listed = names.slice(0, 8).join(', ') + (names.length > 8 ? ', +' + (names.length - 8) + ' more' : '');
+        note += '. ' + skipped + ' skipped' + (listed ? ': ' + listed : '');
+        if (nativeSkipped.length)
+            note += '. ASI/CLEO/DLL plugins are native x86 code and cannot run in the browser.';
+        else
+            note += '. Put loose DFF/TXD inside a matching game folder.';
+    }
+    setModNote(note.endsWith('.') ? note : note + '.');
 }
 
 function initLauncher()
