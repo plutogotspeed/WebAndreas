@@ -67,7 +67,7 @@ The page opens on a San Andreas-style launcher before the game boots:
 
 CLEO `.cs`/`.cs3`/`.cs4` scripts placed under `cleo/` are loaded by an experimental port-layer CLEO core: they run through the game's SCM VM and the core handles the CLEO end/math commands. It is not full CLEO 5: ASI/CLEO DLLs and native CLEO plugins cannot run in the wasm build, arbitrary PC memory commands (`0A8C`/`0A8D`) have no address mapping, and unsupported custom opcodes stop the script with a log. Files inside an IMG archive need a repacked IMG; the overlay handles whole files and loose paths.
 
-The attached CLEO5 source is a Windows ASI project and cannot be compiled into this wasm build directly; its opcode behavior is used as the reference for the port core.
+CLEO5 itself is a Windows ASI project and cannot be compiled into this wasm build; its opcode definitions are the reference for the port core.
 
 The launcher cross-fades through San Andreas screenshots supplied locally in `port/web/www/launcher/`; those images are deliberately not committed to the source repository (they are game art). Without them the launcher falls back to its CSS skyline.
 

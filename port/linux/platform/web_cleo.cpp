@@ -1,13 +1,15 @@
 // Experimental CLEO script loader for the web port.
 //
 // Native ASI/CLEO DLLs are Windows x86 code and cannot run in wasm. Compiled CLEO scripts are SCM bytecode, which the
-// game's own script VM can execute; this file loads `.cs`/`.cleo` files from /game/cleo and drives them one command at a
-// time. Vanilla SCM commands go through CRunningScript::ProcessOneCommand; the CLEO command range is handled here.
+// game's own script VM can execute; this file loads `.cs`/`.cs3`/`.cs4`/`.cleo` files from /game/cleo and drives them
+// one command at a time. Vanilla SCM commands go through CRunningScript::ProcessOneCommand; the CLEO command range is
+// handled here.
 //
 // This is deliberately a small, safe core: end, integer math and a few utility commands. Unknown custom commands stop
 // the script with a log line instead of letting the vanilla dispatcher terminate it or crash. PC memory-write commands
 // (0A8C/0A8D) cannot map arbitrary gta_sa.exe addresses to the wasm build, so they are logged and skipped.
 #include <emscripten.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +21,10 @@
 namespace {
 
 const int MAX_CLEO_SCRIPTS = 32;
+const int MAX_SCRIPT_BYTES = 512 * 1024;
+// Zeroed space after each script. A malformed script that reads past its code sees ARGLIST_END/NOP bytes there instead
+// of whatever follows in the heap; the bounds checks below then stop it before the next command.
+const size_t SCRIPT_GUARD_BYTES = 64 * 1024;
 
 struct CleoScript
 {
@@ -39,29 +45,50 @@ EM_JS(int, gtasa_cleo_script_count, (), {
     const FS = Module['FS'];
     if (!FS)
         return 0;
-    for (const dir of ['/game/cleo', '/game/CLEO']) {
+    const found = [];
+    const scan = (dir, depth) => {
+        let names;
         try {
-            const names = FS.readdir(dir).filter((name) => name[0] !== '.' && /\.(cs|cs3|cs4|cleo)$/i.test(name));
-            if (names.length) {
-                Module['cleoScriptNames'] = names;
-                Module['cleoScriptDir'] = dir;
-                return names.length;
+            names = FS.readdir(dir);
+        } catch (error) {
+            return;
+        }
+        for (const name of names) {
+            if (name[0] === '.')
+                continue;
+            const path = dir + '/' + name;
+            let info;
+            try {
+                info = FS.stat(path);
+            } catch (error) {
+                continue;
             }
-        } catch (error) {}
-    }
-    Module['cleoScriptNames'] = [];
-    return 0;
+            if (FS.isDir(info.mode)) {
+                // cleo/ and its cleo3/cleo4 subfolders, one level deep
+                if (depth < 1)
+                    scan(path, depth + 1);
+            } else if (/\.(cs|cs3|cs4|cleo)$/i.test(name)) {
+                found.push(path);
+            }
+        }
+    };
+    scan('/game/cleo', 0);
+    if (!found.length)
+        scan('/game/CLEO', 0);
+    Module['cleoScriptPaths'] = found;
+    return found.length;
 });
 
 EM_JS(int, gtasa_cleo_read_script, (int index, char *nameOut, int nameCap, void *dataOut, int dataCap), {
     const FS = Module['FS'];
-    const names = Module['cleoScriptNames'] || [];
-    if (!FS || index < 0 || index >= names.length)
+    const paths = Module['cleoScriptPaths'] || [];
+    if (!FS || index < 0 || index >= paths.length)
         return -1;
-    const fileName = names[index];
+    const fullPath = paths[index];
+    const fileName = fullPath.substring(fullPath.lastIndexOf('/') + 1);
     let bytes;
     try {
-        bytes = FS.readFile(Module['cleoScriptDir'] + '/' + fileName);
+        bytes = FS.readFile(fullPath);
     } catch (error) {
         return -2;
     }
@@ -75,25 +102,43 @@ EM_JS(int, gtasa_cleo_read_script, (int index, char *nameOut, int nameCap, void 
     return bytes.length;
 });
 
+// Sanny Builder appends a `__SBFTR` footer with the real code size. Ignore the footer so it is never run as commands.
+size_t CleoCodeSize(const UInt8 *data, size_t size)
+{
+    static const char footer[8] = {'_', '_', 'S', 'B', 'F', 'T', 'R', '\0'};
+    if (size >= 12 && memcmp(data + size - 8, footer, 8) == 0) {
+        UInt32 reported;
+        memcpy(&reported, data + size - 12, sizeof(reported));
+        if (reported > 0 && (size_t)reported <= size)
+            return (size_t)reported;
+    }
+    return size;
+}
+
 void LoadScripts()
 {
     const int count = gtasa_cleo_script_count();
-    fprintf(stderr, "cleo: %d script(s) in /game/cleo\n", count);
-    const int maxSize = 512 * 1024;
+    if (count > 0)
+        fprintf(stderr, "cleo: %d script(s) found\n", count);
     for (int i = 0; i < count && cleoScriptCount < MAX_CLEO_SCRIPTS; i++) {
-        UInt8 *data = (UInt8 *)malloc(maxSize);
-        if (!data)
+        UInt8 *temp = (UInt8 *)malloc(MAX_SCRIPT_BYTES);
+        if (!temp)
             break;
         char name[256];
-        int size = gtasa_cleo_read_script(i, name, sizeof(name), data, maxSize);
-        if (size <= 1) {
-            free(data);
-            fprintf(stderr, "cleo: cannot read script %d (%d)\n", i, size);
+        int read = gtasa_cleo_read_script(i, name, sizeof(name), temp, MAX_SCRIPT_BYTES);
+        if (read <= 1) {
+            free(temp);
+            fprintf(stderr, "cleo: cannot read script %d (%d)\n", i, read);
             continue;
         }
-        UInt8 *shorter = (UInt8 *)realloc(data, (size_t)size);
-        if (shorter)
-            data = shorter;
+        const size_t codeSize = CleoCodeSize(temp, (size_t)read);
+        UInt8 *data = (UInt8 *)calloc(1, codeSize + SCRIPT_GUARD_BYTES);
+        if (!data) {
+            free(temp);
+            break;
+        }
+        memcpy(data, temp, codeSize);
+        free(temp);
 
         CRunningScript *script = new CRunningScript();
         script->Init();
@@ -110,12 +155,22 @@ void LoadScripts()
 
         cleoScripts[cleoScriptCount].script = script;
         cleoScripts[cleoScriptCount].data = data;
-        cleoScripts[cleoScriptCount].size = (size_t)size;
+        cleoScripts[cleoScriptCount].size = codeSize;
         cleoScripts[cleoScriptCount].active = true;
         cleoScripts[cleoScriptCount].started = false;
         cleoScriptCount++;
-        fprintf(stderr, "cleo: loaded %s (%u bytes)\n", name, (unsigned)size);
+        fprintf(stderr, "cleo: loaded %s (%u bytes)\n", name, (unsigned)codeSize);
     }
+}
+
+bool HasBytes(CRunningScript *script, const CleoScript &entry, size_t count)
+{
+    const uintptr_t pc = (uintptr_t)script->PCPointer;
+    const uintptr_t base = (uintptr_t)entry.data;
+    if (pc < base)
+        return false;
+    const size_t offset = (size_t)(pc - base);
+    return offset <= entry.size && entry.size - offset >= count;
 }
 
 struct CleoParam
@@ -125,27 +180,41 @@ struct CleoParam
     Int32 value;
 };
 
-bool ReadParam(CRunningScript *script, CleoParam &param)
+bool ReadParam(CRunningScript *script, const CleoScript &entry, CleoParam &param)
 {
+    if (!HasBytes(script, entry, 1))
+        return false;
     param.type = *script->PCPointer++;
     param.index = 0;
     switch (param.type) {
     case ARGLIST_VALUE:
     case ARGLIST_FLOAT:
+        if (!HasBytes(script, entry, sizeof(Int32)))
+            return false;
         param.value = CTheScripts::ReadInt32FromScript(script->PCPointer);
         return true;
     case ARGLIST_VALUE8:
+        if (!HasBytes(script, entry, sizeof(Int8)))
+            return false;
         param.value = CTheScripts::ReadInt8FromScript(script->PCPointer);
         return true;
     case ARGLIST_VALUE16:
+        if (!HasBytes(script, entry, sizeof(Int16)))
+            return false;
         param.value = CTheScripts::ReadInt16FromScript(script->PCPointer);
         return true;
     case ARGLIST_GLOBAL:
+        if (!HasBytes(script, entry, sizeof(UInt16)))
+            return false;
         param.index = CTheScripts::ReadUInt16FromScript(script->PCPointer);
         param.value = *(Int32 *)&CTheScripts::ScriptSpace[param.index];
         return true;
     case ARGLIST_LOCAL:
+        if (!HasBytes(script, entry, sizeof(UInt16)))
+            return false;
         param.index = CTheScripts::ReadUInt16FromScript(script->PCPointer);
+        if (param.index >= NUM_LOCAL_VARIABLES)
+            return false;
         param.value = script->Locals[param.index];
         return true;
     default:
@@ -160,42 +229,50 @@ bool WriteParam(CRunningScript *script, const CleoParam &param, Int32 value)
         return true;
     }
     if (param.type == ARGLIST_LOCAL) {
+        if (param.index >= NUM_LOCAL_VARIABLES)
+            return false;
         script->Locals[param.index] = value;
         return true;
     }
     return false;
 }
 
-bool ReadLabel(CRunningScript *script, Int32 &offset)
+bool ReadLabel(CRunningScript *script, const CleoScript &entry, Int32 &offset)
 {
-    UInt8 type = *script->PCPointer++;
-    if (type == ARGLIST_VALUE)
-        offset = CTheScripts::ReadInt32FromScript(script->PCPointer);
-    else if (type == ARGLIST_VALUE16)
-        offset = CTheScripts::ReadInt16FromScript(script->PCPointer);
-    else if (type == ARGLIST_VALUE8)
-        offset = CTheScripts::ReadInt8FromScript(script->PCPointer);
-    else
+    if (!HasBytes(script, entry, 1))
         return false;
+    UInt8 type = *script->PCPointer++;
+    if (type == ARGLIST_VALUE) {
+        if (!HasBytes(script, entry, sizeof(Int32)))
+            return false;
+        offset = CTheScripts::ReadInt32FromScript(script->PCPointer);
+    } else if (type == ARGLIST_VALUE16) {
+        if (!HasBytes(script, entry, sizeof(Int16)))
+            return false;
+        offset = CTheScripts::ReadInt16FromScript(script->PCPointer);
+    } else if (type == ARGLIST_VALUE8) {
+        if (!HasBytes(script, entry, 1))
+            return false;
+        offset = CTheScripts::ReadInt8FromScript(script->PCPointer);
+    } else {
+        return false;
+    }
     return true;
 }
 
-void JumpTo(CRunningScript *script, Int32 offset)
+void JumpTo(CRunningScript *script, CleoScript &entry, Int32 offset)
 {
-    if (offset < 0)
-        offset = 0;
-    for (int i = 0; i < cleoScriptCount; i++) {
-        if (cleoScripts[i].script == script) {
-            if ((size_t)offset < cleoScripts[i].size)
-                script->PCPointer = cleoScripts[i].data + offset;
-            else
-                cleoScripts[i].active = false;
-            return;
-        }
-    }
+    // Vanilla UpdatePC treats a negative target as base - target; both encode an offset from the script start here.
+    Int64 target = offset;
+    if (target < 0)
+        target = -target;
+    if (target < (Int64)entry.size)
+        script->PCPointer = entry.data + (size_t)target;
+    else
+        entry.active = false;
 }
 
-bool CleoCommand(CRunningScript *script, UInt16 command)
+bool CleoCommand(CRunningScript *script, CleoScript &entry, UInt16 command)
 {
     switch (command) {
     case 0x0A93:  // end_custom_thread
@@ -206,8 +283,8 @@ bool CleoCommand(CRunningScript *script, UInt16 command)
     case 0x0A8F:  // dest = a - b
     case 0x0A90:  // dest = a * b
     case 0x0A91: { // dest = a / b
-        CleoParam dest, a, b;
-        if (!ReadParam(script, dest) || !ReadParam(script, a) || !ReadParam(script, b))
+        CleoParam a, b, dest;
+        if (!ReadParam(script, entry, a) || !ReadParam(script, entry, b) || !ReadParam(script, entry, dest))
             return false;
         Int32 result;
         switch (command) {
@@ -216,13 +293,15 @@ bool CleoCommand(CRunningScript *script, UInt16 command)
         case 0x0A90: result = a.value * b.value; break;
         default: result = b.value != 0 ? a.value / b.value : 0; break;
         }
-        WriteParam(script, dest, result);
+        if (!WriteParam(script, dest, result))
+            return false;
         return true;
     }
 
     case 0x0A8C: {  // write_memory: no PC address space here; consume its four values
         CleoParam a, b, c, d;
-        if (!ReadParam(script, a) || !ReadParam(script, b) || !ReadParam(script, c) || !ReadParam(script, d))
+        if (!ReadParam(script, entry, a) || !ReadParam(script, entry, b) || !ReadParam(script, entry, c) ||
+            !ReadParam(script, entry, d))
             return false;
         static int warned;
         if (warned++ < 10)
@@ -230,16 +309,15 @@ bool CleoCommand(CRunningScript *script, UInt16 command)
         return true;
     }
 
-    case 0x0A8D: {  // read_memory: consume address/size/virtual_protect and return zero
-        CleoParam address, size, protect;
-        if (!ReadParam(script, address) || !ReadParam(script, size) || !ReadParam(script, protect))
+    case 0x0A8D: {  // read_memory: return zero, the only safe value without a PC address space
+        CleoParam address, size, protect, dest;
+        if (!ReadParam(script, entry, address) || !ReadParam(script, entry, size) ||
+            !ReadParam(script, entry, protect) || !ReadParam(script, entry, dest))
             return false;
-        // The result parameter is the next one after these three in the CLEO encoding; skip it safely if it is scalar.
-        // Scripts that genuinely depend on PC memory reads are unsupported.
         static int warned;
         if (warned++ < 10)
             fprintf(stderr, "cleo: 0A8D read_memory ignored (PC address %d has no wasm mapping)\n", address.value);
-        return true;
+        return WriteParam(script, dest, 0);
     }
 
     default:
@@ -282,17 +360,20 @@ void PortCleoUpdate()
         }
 
         for (int guard = 0; guard < 4096 && entry.active; guard++) {
-            if (!script->PCPointer)
+            if (!HasBytes(script, entry, sizeof(UInt16))) {
+                fprintf(stderr, "cleo: %s ran past its code; stopped\n", script->ScriptName);
+                entry.active = false;
                 break;
+            }
             UInt16 raw = *(UInt16 *)script->PCPointer;
-            UInt16 command = raw & 0x7fff;
-            script->NotForLatestExpression = (raw & 0x8000) ? true : false;
+            UInt16 command = raw & COMMAND_ID_MASK;
+            script->NotForLatestExpression = (raw & COMMAND_NOT_FLAG) ? true : false;
 
             if (command == COMMAND_GOTO || command == COMMAND_GOTO_IF_TRUE ||
                 command == COMMAND_GOTO_IF_FALSE || command == COMMAND_GOSUB) {
                 script->PCPointer += sizeof(UInt16);
                 Int32 offset = 0;
-                if (!ReadLabel(script, offset)) {
+                if (!ReadLabel(script, entry, offset)) {
                     entry.active = false;
                     break;
                 }
@@ -310,7 +391,7 @@ void PortCleoUpdate()
                     }
                     script->PCStack[script->StackDepth++] = script->PCPointer;
                 }
-                JumpTo(script, offset);
+                JumpTo(script, entry, offset);
                 continue;
             }
             if (command == COMMAND_RETURN) {
@@ -326,19 +407,30 @@ void PortCleoUpdate()
                 entry.active = false;
                 break;
             }
+            if (command == COMMAND_START_NEW_SCRIPT) {
+                // The target would be an offset into main.scm's ScriptSpace, which a mod script's buffer cannot mean.
+                fprintf(stderr, "cleo: %s uses START_NEW_SCRIPT; unsupported in a custom script\n", script->ScriptName);
+                entry.active = false;
+                break;
+            }
             if (command >= 0x0A8C) {
                 script->PCPointer += sizeof(UInt16);
-                if (!CleoCommand(script, command))
+                if (!CleoCommand(script, entry, command))
                     entry.active = false;
                 continue;
             }
 
             // Vanilla SCM command: let the game's own handler execute it. It advances PCPointer and returns 1 for a
-            // wait or termination.
+            // wait or termination, and -1 for a command with no handler.
             Int8 result = script->ProcessOneCommand();
+            if (result < 0) {
+                fprintf(stderr, "cleo: %s has no handler for command 0x%04X; stopped\n", script->ScriptName,
+                        (unsigned)command);
+                entry.active = false;
+                break;
+            }
             if (result)
                 break;
         }
     }
 }
-
