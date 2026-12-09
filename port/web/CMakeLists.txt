@@ -236,7 +236,7 @@ endif()
 # aliases), its null audio device, null movies and null user tracks, the renderer's device code, and the window
 # (docs/web-port.md#phases, phases 4-5 replace the null audio and movies).
 set(PLATFORM_GAME_SOURCES ${LINUX_PORT}/platform/osw_linux.cpp ${LINUX_PORT}/platform/cdstream_linux.cpp
-    ${LINUX_PORT}/platform/aliases.cpp ${LINUX_PORT}/platform/web_cleo.cpp
+    ${LINUX_PORT}/platform/aliases.cpp
     ${LINUX_PORT}/platform/web_moonloader.cpp ${LINUX_PORT}/platform/web_moonloader_addresses.cpp
     ${WINDOW_SOURCE}
     ${LINUX_PORT}/platform/window_frames.cpp ${RENDER_SOURCE}

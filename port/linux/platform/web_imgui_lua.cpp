@@ -531,15 +531,6 @@ extern "C" void MoonImGuiRegister(lua_State *L)
     }
 }
 
-extern "C" bool MoonImGuiHasDrawings()
-{
-    for (int i = 0; i < imguiStateCount; i++) {
-        if (imguiStates[i].drawRef)
-            return true;
-    }
-    return false;
-}
-
 extern "C" void MoonImGuiDrawScripts()
 {
     for (int i = 0; i < imguiStateCount; i++) {

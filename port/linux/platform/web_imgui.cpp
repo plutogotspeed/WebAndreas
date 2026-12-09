@@ -15,21 +15,13 @@
 extern "C" int PortImGuiMouseX();
 extern "C" int PortImGuiMouseY();
 extern "C" void MoonImGuiDrawScripts();
-extern "C" bool MoonImGuiHasDrawings();
 
 namespace {
 
 bool imguiReady;
-bool imguiVisible = true;
 double lastFrameTime;
-float sliderValue = 0.5f;
 
 }  // namespace
-
-extern "C" void PortImGuiToggle()
-{
-    imguiVisible = !imguiVisible;
-}
 
 extern "C" void PortImGuiFrame(int width, int height)
 {
@@ -67,17 +59,6 @@ extern "C" void PortImGuiFrame(int width, int height)
     ImGui_ImplOpenGL3_NewFrame();
     ImGui::NewFrame();
     MoonImGuiDrawScripts();
-    if (imguiVisible && !MoonImGuiHasDrawings()) {
-        ImGui::SetNextWindowPos(ImVec2(16.0f, 16.0f), ImGuiCond_Always);
-        ImGui::SetNextWindowSize(ImVec2(340.0f, 150.0f), ImGuiCond_Always);
-        ImGui::Begin("WebAndreas", NULL, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
-        ImGui::Text("Dear ImGui %s", IMGUI_VERSION);
-        ImGui::Text("Renderer: imgui_impl_opengl3 (WebGL2)");
-        ImGui::Separator();
-        ImGui::SliderFloat("Overlay test", &sliderValue, 0.0f, 1.0f);
-        ImGui::Text("Frame: %.1f ms", io.DeltaTime * 1000.0f);
-        ImGui::End();
-    }
     ImGui::Render();
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, width, height);

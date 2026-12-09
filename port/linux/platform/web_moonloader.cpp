@@ -257,7 +257,7 @@ UInt8 *MoonResolveAddress(uintptr_t address, size_t size)
     return NULL;
 }
 
-// The mounted folder is Emscripten's FS; use it from JavaScript, as the CLEO loader does.
+// The mounted folder is Emscripten's FS; use it from JavaScript.
 EM_JS(int, gtasa_moon_script_count, (), {
     const FS = Module['FS'];
     if (!FS)
@@ -548,7 +548,7 @@ int lua_getScreenResolution(lua_State *L)
 int lua_isSampLoaded(lua_State *L) { lua_pushboolean(L, 0); return 1; }
 int lua_isSampfuncsLoaded(lua_State *L) { lua_pushboolean(L, 0); return 1; }
 int lua_isSampAvailable(lua_State *L) { lua_pushboolean(L, 0); return 1; }
-int lua_isCleoLoaded(lua_State *L) { lua_pushboolean(L, 1); return 1; }
+int lua_isCleoLoaded(lua_State *L) { lua_pushboolean(L, 0); return 1; }
 int lua_isOpcodesAvailable(lua_State *L) { lua_pushboolean(L, 1); return 1; }
 int lua_isGameVersionOriginal(lua_State *L) { lua_pushboolean(L, 1); return 1; }
 

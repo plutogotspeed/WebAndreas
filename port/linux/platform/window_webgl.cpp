@@ -607,7 +607,6 @@ EM_JS(void, gtasa_trim_js_caches, (), {
 extern void ES2TrimTexturePool();
 extern void emu_ShutdownImm();
 extern void _rwOpenGLIm2DClose();
-extern void PortCleoUpdate();
 extern void PortMoonLoaderUpdate();
 extern "C" void PortMoonLoaderWindowKey(const char *key, int down);
 extern "C" void PortImGuiFrame(int width, int height);
@@ -788,7 +787,6 @@ void PortWindowSwap(bool vsync)
         gtasa_report_heap(PortLiveTextures, PortPooledTextures, PortLiveVertexBuffers, PortLiveIndexBuffers,
                           PortLivePrograms, ES2CachedPixelShaderCount(), ES2CachedVertexShaderCount(),
                           PortTextureBytes, PortVertexBufferBytes, PortIndexBufferBytes);
-    PortCleoUpdate();
     PortMoonLoaderUpdate();
     swaps++;
 }

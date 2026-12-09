@@ -112,6 +112,7 @@ body.launcher > #log, body.launcher > #debugwrap, body.launcher > #screen { disp
     color: #f2f2f2; background: #0c0d10; border: 1px solid #4a3a26; padding: 10px 16px; cursor: pointer;
 }
 #launcher .wa-sheet button:hover, #launcher .wa-sheet label.wa-file:hover { color: #e6a23c; border-color: #e6a23c; }
+#launcher .wa-sheet button.on { color: #e6a23c; border-color: #e6a23c; }
 #launcher .wa-sheet input[type=file] { display: none; }
 #launcher .wa-sheet input[type=text] {
     min-width: 0; flex: 1; background: #0c0d10; border: 1px solid #4a3a26; color: #f2f2f2;
@@ -202,10 +203,14 @@ body.touch #touchcontrols { display: block; }
     </div>
     <div id="launch-mods-panel" class="wa-sheet" hidden>
         <h2>MODS</h2>
-        <p>Loose files, folders, or zip archives. Files replace matching game paths; files inside IMG archives need a repacked IMG. CLEO .cs/.cs3/.cs4 scripts and MoonLoader .lua scripts use experimental runtimes; ASI/ModLoader plugins cannot run in the browser.</p>
+        <p>MoonLoader .lua scripts run in the port's Lua runtime. Other loose files, folders, or zip archives replace matching game paths; files inside IMG archives need a repacked IMG. ASI/DLL plugins are native x86 code and cannot run in the browser.</p>
         <div id="launch-mod-list" class="wa-mod-list"></div>
         <div id="launch-mod-note" class="wa-note" style="margin:0 0 10px;min-height:1.2em"></div>
         <div class="wa-row">
+            <button id="launch-gps" class="on" type="button">GPS MOD: ON</button>
+        </div>
+        <div class="wa-row">
+            <label class="wa-file">IMPORT LUA MOD<input id="launch-mod-lua" type="file" accept=".lua" multiple></label>
             <label class="wa-file">ADD MOD FILES<input id="launch-mod-files" type="file" multiple></label>
             <label class="wa-file">ADD MOD FOLDER<input id="launch-mod-folder" type="file" webkitdirectory multiple></label>
             <button id="launch-mods-clear" type="button">CLEAR</button>
@@ -278,8 +283,15 @@ if (skipLauncher) {
 // set by the launcher before the worker starts: the game's internal render size for the chosen aspect ratio, and the
 // loose-file mod overlay (path -> Uint8Array) shared by chunkfs.js/httpfs.js
 let launchRes = '';
+const LAUNCH_KEY = 'webandreas.launcher.v1';
 const modFiles = {};
 let modsReady = Promise.resolve();
+let gpsModEnabled = true;
+try {
+    const savedLaunch = JSON.parse(localStorage.getItem(LAUNCH_KEY) || '{}');
+    if (savedLaunch.gps === false)
+        gpsModEnabled = false;
+} catch (error) {}
 
 const boxes = {
     build: document.getElementById('build'),
@@ -1003,6 +1015,21 @@ let contextRestarted = false;
 // The visible #screen stays on the page; the worker draws on a hidden canvas of its own, whose frames arrive as
 // ImageBitmaps (drawFrame), so a restart keeps the page's one display element
 let startToken = 0;
+let gpsLuaReady = null;
+
+// The built-in GPS script lives next to the page as gps.lua, the same sample users can import. It is mounted into
+// moonloader/ only for this run, so the toggle does not add a permanent user mod.
+function loadGpsLua()
+{
+    if (!gpsLuaReady) {
+        gpsLuaReady = fetch('gps.lua', {cache: 'no-cache'})
+            .then((response) => response.ok ? response.arrayBuffer() : null)
+            .then((buffer) => buffer ? new Uint8Array(buffer) : null)
+            .catch(() => null);
+    }
+    return gpsLuaReady;
+}
+
 async function start()
 {
     // a restart can be asked for twice (the button and the heap watcher); the later one wins, the earlier one stops
@@ -1035,6 +1062,16 @@ async function start()
     const savedUser = {};
     for (const path of Object.keys(userFiles))
         savedUser[path] = userFiles[path];
+    let builtinGps = null;
+    if (gpsModEnabled) {
+        const gpsBytes = await loadGpsLua();
+        if (gpsBytes)
+            builtinGps = {'moonloader/webandreas_gps.lua': gpsBytes};
+        else
+            add('gps: gps.lua was not found; the built-in GPS is off');
+    }
+    if (token !== startToken)
+        return;
     const surface = document.createElement('canvas');
     // The launcher's aspect choice is the game's canvas pixel size. The web port's first video mode is this size, so
     // the page does not depend on a desktop gta_sa.set mode (osw_linux.cpp forces the canvas mode on web).
@@ -1061,7 +1098,8 @@ async function start()
     };
     debugWrap.style.display = 'none';
     worker.postMessage({canvas: offscreen, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, frameAck,
-                        opfs: !!window.__webandreasOpfs, savedUser, mods: modFiles}, [offscreen]);
+                        opfs: !!window.__webandreasOpfs, savedUser,
+                        mods: Object.assign({}, builtinGps || {}, modFiles)}, [offscreen]);
 }
 
 // The gesture that starts the sound: a Web Audio context has to be made and resumed inside a click (or a key). The
@@ -1215,7 +1253,6 @@ setInterval(() => {
 // ----------------------------------------------------------------------------------------------------------------
 // Launcher: San Andreas front end owned by the page. The game worker is not created until PLAY.
 // ----------------------------------------------------------------------------------------------------------------
-const LAUNCH_KEY = 'webandreas.launcher.v1';
 const RATIOS = [
     {label: '16:9', ratio: 16 / 9, fill: false},
     {label: '16:10', ratio: 16 / 10, fill: false},
@@ -1306,6 +1343,15 @@ function applyAsset()
     applyResolution();
 }
 
+function applyGps()
+{
+    const button = document.getElementById('launch-gps');
+    if (!button)
+        return;
+    button.classList.toggle('on', gpsModEnabled);
+    button.textContent = 'GPS MOD: ' + (gpsModEnabled ? 'ON' : 'OFF');
+}
+
 function saveLaunchSettings()
 {
     try {
@@ -1313,6 +1359,7 @@ function saveLaunchSettings()
             ratio: ratioIndex,
             resolution: resolutionIndex,
             asset: assetMode,
+            gps: gpsModEnabled,
             source: document.getElementById('launch-source-url')?.value || '',
         }));
     } catch (error) {}
@@ -1535,7 +1582,7 @@ function normalizeModPath(raw)
         return null;
     if (parts[0].toLowerCase() === 'modloader')
         parts.shift();
-    const roots = new Set(['models', 'data', 'text', 'audio', 'anim', 'movies', 'cleo', 'moonloader']);
+    const roots = new Set(['models', 'data', 'text', 'audio', 'anim', 'movies', 'moonloader']);
     while (parts.length > 1 && !roots.has(parts[0].toLowerCase()))
         parts.shift();
     const first = parts.length ? parts[0].toLowerCase() : '';
@@ -1543,10 +1590,6 @@ function normalizeModPath(raw)
         const loose = MOD_LOOSE[parts.join('/').toLowerCase()];
         if (loose)
             return loose;
-        // CLEO compiled scripts are loaded by the port's experimental .cs runtime. `.cleo` is a native plugin DLL,
-        // not a script, so it stays skipped.
-        if (/\.(cs|cs3|cs4)$/i.test(parts[parts.length - 1]))
-            return 'cleo/' + parts[parts.length - 1].toLowerCase();
         // MoonLoader scripts are Lua; the port's MoonLoader-compatible runtime runs them.
         if (/\.lua$/i.test(parts[parts.length - 1]))
             return 'moonloader/' + parts[parts.length - 1].toLowerCase();
@@ -1611,12 +1654,14 @@ async function readZip(file)
 // ship (the First Person Mod, for example). They are listed in the import result so a native-only mod does not look
 // like a half-working asset mod.
 const NATIVE_MOD_FILE = /\.(asi|cleo|dll|exe|fp|sp)$/i;
+const CLEO_SCRIPT_FILE = /\.(cs|cs3|cs4)$/i;
 
 async function importModFiles(fileList)
 {
     const files = Array.from(fileList || []);
     let added = 0;
     let skipped = 0;
+    const cleoSkipped = [];
     const nativeSkipped = [];
     const otherSkipped = [];
     const skipName = (name) => {
@@ -1624,7 +1669,10 @@ async function importModFiles(fileList)
         const base = String(name || '').split('/').pop();
         if (!base)
             return;
-        (NATIVE_MOD_FILE.test(base) ? nativeSkipped : otherSkipped).push(base);
+        if (CLEO_SCRIPT_FILE.test(base))
+            cleoSkipped.push(base);
+        else
+            (NATIVE_MOD_FILE.test(base) ? nativeSkipped : otherSkipped).push(base);
     };
     setModNote('Reading ' + files.length + ' item(s)...');
     for (const file of files) {
@@ -1658,12 +1706,14 @@ async function importModFiles(fileList)
     renderMods();
     let note = added + ' file(s) added';
     if (skipped) {
-        const names = nativeSkipped.concat(otherSkipped);
+        const names = cleoSkipped.concat(nativeSkipped, otherSkipped);
         const listed = names.slice(0, 8).join(', ') + (names.length > 8 ? ', +' + (names.length - 8) + ' more' : '');
         note += '. ' + skipped + ' skipped' + (listed ? ': ' + listed : '');
+        if (cleoSkipped.length)
+            note += '. CLEO scripts are not supported in this build.';
         if (nativeSkipped.length)
-            note += '. ASI/CLEO/DLL plugins are native x86 code and cannot run in the browser.';
-        else
+            note += '. ASI/DLL plugins are native x86 code and cannot run in the browser.';
+        else if (!cleoSkipped.length)
             note += '. Put loose DFF/TXD inside a matching game folder.';
     }
     setModNote(note.endsWith('.') ? note : note + '.');
@@ -1684,12 +1734,15 @@ function initLauncher()
         resolutionIndex = saved.resolution;
     if (saved.asset && ASSET_LABELS[saved.asset])
         assetMode = saved.asset;
+    if (typeof saved.gps === 'boolean')
+        gpsModEnabled = saved.gps;
     if (!isStatic && assetMode === 'download')
         assetMode = 'source';
     if (saved.source)
         document.getElementById('launch-source-url').value = saved.source;
     applyRatio();
     applyAsset();
+    applyGps();
 
     document.getElementById('launch-play').addEventListener('click', launchGame);
     document.getElementById('launch-ratio').addEventListener('click', () => {
@@ -1708,9 +1761,30 @@ function initLauncher()
         applyAsset();
         saveLaunchSettings();
     });
+    document.getElementById('launch-gps').addEventListener('click', () => {
+        gpsModEnabled = !gpsModEnabled;
+        applyGps();
+        saveLaunchSettings();
+    });
     document.getElementById('launch-mods').addEventListener('click', () => showModsPanel(true));
     document.getElementById('launch-mods-close').addEventListener('click', () => showModsPanel(false));
     document.getElementById('launch-mods-clear').addEventListener('click', clearMods);
+    document.getElementById('launch-mod-lua').addEventListener('change', async (event) => {
+        const files = Array.from(event.target.files || []);
+        let added = 0;
+        for (const file of files) {
+            if (!/\.lua$/i.test(file.name))
+                continue;
+            const name = file.name.split(/[\\/]/).pop().toLowerCase();
+            if (!name)
+                continue;
+            await saveMod('moonloader/' + name, new Uint8Array(await file.arrayBuffer()));
+            added++;
+        }
+        renderMods();
+        setModNote(added + ' Lua mod(s) added to moonloader/.');
+        event.target.value = '';
+    });
     document.getElementById('launch-mod-files').addEventListener('change', async (event) => {
         await importModFiles(event.target.files);
         event.target.value = '';
