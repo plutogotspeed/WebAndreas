@@ -10,12 +10,16 @@
 // not present; a script that calls them stops with a Lua error in the page log instead of crashing the game.
 #include <emscripten.h>
 #include <emscripten/heap.h>
+#include <algorithm>
+#include <map>
 #include <math.h>
+#include <queue>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <vector>
 
 extern "C" {
 #include "lua.h"
@@ -28,6 +32,8 @@ extern "C" {
 #include "Control/Script.h"
 #include "Control/carctrl.h"
 #include "Control/pathfind.h"
+#include "FrontEnd/Frontend.h"
+#include "FrontEnd/Radar.h"
 #include "Core/Clock.h"
 #include "Core/Pad.h"
 #include "Core/Timer.h"
@@ -1214,10 +1220,157 @@ int lua_getNthClosestCarNodeWithHeading(lua_State *L)
     return 4;
 }
 
-int lua_loadPathNodes(lua_State *L)
+uint32_t MoonNodeKey(const CNodeAddress &node)
 {
-    int first = luaL_optint(L, 1, 0);
-    int last = luaL_optint(L, 2, NUM_PATH_MAP_AREAS - 1);
+    return ((uint32_t)node.GetRegion() << 16) | node.GetIndex();
+}
+
+float MoonNodeDistance(CPathNode *a, CPathNode *b)
+{
+    CVector pa, pb;
+    a->GetCoors(pa);
+    b->GetCoors(pb);
+    const float dx = pa.x - pb.x;
+    const float dy = pa.y - pb.y;
+    const float dz = pa.z - pb.z;
+    return sqrtf(dx * dx + dy * dy + dz * dz);
+}
+
+struct MoonAStarEntry
+{
+    float score;
+    CNodeAddress node;
+};
+
+struct MoonAStarCompare
+{
+    bool operator()(const MoonAStarEntry &a, const MoonAStarEntry &b) const { return a.score > b.score; }
+};
+
+bool MoonFindRouteAStar(CNodeAddress start, CNodeAddress target, std::vector<CNodeAddress> &route,
+                        bool ignoreSwitchedOff = false)
+{
+    route.clear();
+    if (start.IsEmpty() || target.IsEmpty())
+        return false;
+    CPathNode *startNode = ThePaths.FindNodePointer(start);
+    CPathNode *targetNode = ThePaths.FindNodePointer(target);
+    if (!startNode || !targetNode)
+        return false;
+    if (start == target) {
+        route.push_back(start);
+        return true;
+    }
+
+    std::priority_queue<MoonAStarEntry, std::vector<MoonAStarEntry>, MoonAStarCompare> open;
+    std::map<uint32_t, float> best;
+    std::map<uint32_t, CNodeAddress> parent;
+    std::map<uint32_t, bool> closed;
+
+    MoonAStarEntry first;
+    first.node = start;
+    first.score = MoonNodeDistance(startNode, targetNode);
+    open.push(first);
+    best[MoonNodeKey(start)] = 0.0f;
+
+    int iterations = 0;
+    while (!open.empty()) {
+        if (++iterations > 600000)
+            return false;
+        const MoonAStarEntry current = open.top();
+        open.pop();
+        const uint32_t currentKey = MoonNodeKey(current.node);
+        if (closed.find(currentKey) != closed.end())
+            continue;
+        closed[currentKey] = true;
+        if (current.node == target) {
+            CNodeAddress step = target;
+            route.push_back(step);
+            while (!(step == start)) {
+                std::map<uint32_t, CNodeAddress>::iterator it = parent.find(MoonNodeKey(step));
+                if (it == parent.end())
+                    return false;
+                step = it->second;
+                route.push_back(step);
+                if (route.size() > 5000)
+                    return false;
+            }
+            std::reverse(route.begin(), route.end());
+            return true;
+        }
+
+        CPathNode *node = ThePaths.FindNodePointer(current.node);
+        if (!node)
+            continue;
+        const uint32_t region = current.node.GetRegion();
+        if (!ThePaths.pAdjacentNodes[region])
+            continue;
+        const float currentCost = best[currentKey];
+        for (int index = 0; index < node->NumberAdjNodes; index++) {
+            const CNodeAddress next =
+                ThePaths.pAdjacentNodes[region][node->IndexAdjacentNodes + index];
+            if (next.IsEmpty())
+                continue;
+            CPathNode *nextNode = ThePaths.FindNodePointer(next);
+            if (!nextNode)
+                continue;
+            if (!ignoreSwitchedOff && nextNode->SwitchedOff)
+                continue;
+            // DoPathSearch's rule: a car path never steps between a water node and a road node.
+            if (nextNode->WaterNode != node->WaterNode)
+                continue;
+            const uint32_t nextKey = MoonNodeKey(next);
+            if (closed.find(nextKey) != closed.end())
+                continue;
+            const float cost = currentCost + MoonNodeDistance(node, nextNode);
+            std::map<uint32_t, float>::iterator found = best.find(nextKey);
+            if (found != best.end() && found->second <= cost)
+                continue;
+            best[nextKey] = cost;
+            parent[nextKey] = current.node;
+            MoonAStarEntry entry;
+            entry.node = next;
+            entry.score = cost + MoonNodeDistance(nextNode, targetNode);
+            open.push(entry);
+        }
+    }
+    return false;
+}
+
+CNodeAddress MoonFindClosestNode(const CVector &position)
+{
+    CNodeAddress node = ThePaths.FindNodeClosestToCoors(position, PFGRAPH_CARS, 2500.0f, true, true, false, false, true);
+    if (!node.IsEmpty())
+        return node;
+    node = ThePaths.FindNodeClosestToCoors(position, PFGRAPH_CARS, 2500.0f, false, true, false, false, true);
+    if (!node.IsEmpty())
+        return node;
+
+    // Off the map's search rings (a waypoint in the sea or on the countryside): scan the loaded graph directly.
+    float closest = 1.0e30f;
+    CNodeAddress closestNode;
+    for (int region = 0; region < NUM_PATH_MAP_AREAS; region++) {
+        CPathNode *nodes = ThePaths.pNodes[region];
+        if (!nodes)
+            continue;
+        for (int i = 0; i < ThePaths.NumNodes[region]; i++) {
+            if (nodes[i].SwitchedOff)
+                continue;
+            const CVector point = nodes[i].GetCoors();
+            const float dx = point.x - position.x;
+            const float dy = point.y - position.y;
+            const float distance = dx * dx + dy * dy;
+            if (distance < closest) {
+                closest = distance;
+                closestNode.Set(region, i);
+            }
+        }
+    }
+    return closestNode;
+}
+
+int MoonLoadPathNodeRange(int first, int last)
+{
     if (first < 0)
         first = 0;
     if (last >= NUM_PATH_MAP_AREAS)
@@ -1230,7 +1383,113 @@ int lua_loadPathNodes(lua_State *L)
         if (ThePaths.pNodes[region])
             loaded++;
     }
-    lua_pushinteger(L, loaded);
+    return loaded;
+}
+
+int lua_worldToRadarScreen(lua_State *L)
+{
+    const float x = (float)luaL_checknumber(L, 1);
+    const float y = (float)luaL_checknumber(L, 2);
+    CVector2D radar;
+    CVector2D screen;
+    CRadar::TransformRealWorldPointToRadarSpace(radar, CVector2D(x, y));
+    CRadar::TransformRadarPointToScreenSpace(screen, radar);
+    lua_pushnumber(L, screen.x);
+    lua_pushnumber(L, screen.y);
+    lua_pushboolean(L, fabsf(radar.x) <= 1.0f && fabsf(radar.y) <= 1.0f);
+    return 3;
+}
+
+// The radar's (or the frontend map's) rectangle in framebuffer pixels. The game draws the ROUTE lines over it.
+int lua_getRadarRect(lua_State *L)
+{
+    if (FrontEndMenuManager.DisplayingMap) {
+        const float left = FrontEndMenuManager.StretchX(MAP_WINDOW_LEFT);
+        const float top = FrontEndMenuManager.StretchY(MAP_WINDOW_TOP);
+        const float right = FrontEndMenuManager.StretchX(MAP_WINDOW_RIGHT);
+        const float bottom = FrontEndMenuManager.StretchY(MAP_WINDOW_BOTTOM);
+        lua_pushnumber(L, left);
+        lua_pushnumber(L, top);
+        lua_pushnumber(L, right - left);
+        lua_pushnumber(L, bottom - top);
+        lua_pushboolean(L, 0);
+        return 5;
+    }
+    const float left = SCALE_HUD_X(RADAR_LEFT);
+    const float width = SCALE_HUD_X(RADAR_WIDTH);
+    const float height = SCALE_HUD_Y(RADAR_HEIGHT);
+    // RADAR_TOP_FROM_BOTTOM is the radar's top edge measured up from the screen's bottom; the map runs down from it.
+    const float top = HUD_BOTTOM_Y(RADAR_TOP_FROM_BOTTOM);
+    lua_pushnumber(L, left);
+    lua_pushnumber(L, top);
+    lua_pushnumber(L, width);
+    lua_pushnumber(L, height);
+    lua_pushboolean(L, 1);
+    return 5;
+}
+
+int lua_getTargetBlipCoordinates(lua_State *L)
+{
+    for (int i = 0; i < NUM_RADAR_TRACES; i++) {
+        const sRadarTrace &trace = CRadar::ms_RadarTrace[i];
+        if (trace.nBlipSprite == RADAR_SPRITE_WAYPOINT) {
+            lua_pushboolean(L, 1);
+            lua_pushnumber(L, trace.position.x);
+            lua_pushnumber(L, trace.position.y);
+            lua_pushnumber(L, trace.position.z);
+            return 4;
+        }
+    }
+    lua_pushboolean(L, 0);
+    lua_pushnumber(L, 0);
+    lua_pushnumber(L, 0);
+    lua_pushnumber(L, 0);
+    return 4;
+}
+
+bool MoonClearWaypoint()
+{
+    bool found = false;
+    for (int i = 0; i < NUM_RADAR_TRACES; i++) {
+        if (CRadar::ms_RadarTrace[i].nBlipSprite == RADAR_SPRITE_WAYPOINT) {
+            // ClearBlip takes a handle, not the array slot; GetNewUniqueBlipIndex makes the slot's current handle.
+            CRadar::ClearBlip(CRadar::GetNewUniqueBlipIndex(i));
+            found = true;
+        }
+    }
+    FrontEndMenuManager.m_field2c = 0;
+    return found;
+}
+
+int lua_setTargetBlipCoordinates(lua_State *L)
+{
+    const float x = (float)luaL_checknumber(L, 1);
+    const float y = (float)luaL_checknumber(L, 2);
+    const float z = (float)luaL_optnumber(L, 3, 0.0);
+    MoonClearWaypoint();
+    // The same trace the frontend's map creates when the player clicks T (Frontend.cpp's waypoint).
+    const int blip = CRadar::SetCoordBlip(BLIPTYPE_COORDS, CVector(x, y, z), 0, BLIPDISPLAY_BLIPONLY, "CODEWAY");
+    if (blip == -1) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    CRadar::SetBlipSprite(blip, RADAR_SPRITE_WAYPOINT);
+    FrontEndMenuManager.m_field2c = blip;
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int lua_removeWaypoint(lua_State *L)
+{
+    lua_pushboolean(L, MoonClearWaypoint());
+    return 1;
+}
+
+int lua_loadPathNodes(lua_State *L)
+{
+    const int first = luaL_optint(L, 1, 0);
+    const int last = luaL_optint(L, 2, NUM_PATH_MAP_AREAS - 1);
+    lua_pushinteger(L, MoonLoadPathNodeRange(first, last));
     return 1;
 }
 
@@ -1243,8 +1502,8 @@ int lua_findPath(lua_State *L)
     const float targetY = (float)luaL_checknumber(L, 5);
     const float targetZ = (float)luaL_checknumber(L, 6);
     int maxNodes = luaL_optint(L, 7, 512);
-    if (maxNodes < 1)
-        maxNodes = 1;
+    if (maxNodes < 2)
+        maxNodes = 2;
     if (maxNodes > 1024)
         maxNodes = 1024;
 
@@ -1252,27 +1511,76 @@ int lua_findPath(lua_State *L)
     const CVector target(targetX, targetY, targetZ);
     ThePaths.SetPathsNeededAtPosition(start);
     ThePaths.SetPathsNeededAtPosition(target);
+    // The game streams path regions around the player; a whole-map route needs every map region loaded.
+    MoonLoadPathNodeRange(0, NUM_PATH_MAP_AREAS - 1);
 
-    CNodeAddress nodes[1024];
-    Int16 count = 0;
-    ThePaths.DoPathSearch(PFGRAPH_CARS, start, CNodeAddress(), target, nodes, &count, maxNodes, NULL, PF_HUGE_DIST,
-                          NULL, PF_HUGE_DIST, false, EmptyNodeAddress, false, false);
+    std::vector<CNodeAddress> route;
+    const CNodeAddress startNode = MoonFindClosestNode(start);
+    const CNodeAddress targetNode = MoonFindClosestNode(target);
+    if (!startNode.IsEmpty() && !targetNode.IsEmpty()) {
+        // First the game's own search: it knows the road flags a local route needs. Its search is limited to the
+        // regions around the player, so a route that stops short of the target is thrown away...
+        CNodeAddress found[1024];
+        Int16 count = 0;
+        ThePaths.DoPathSearch(PFGRAPH_CARS, start, CNodeAddress(), target, found, &count, maxNodes, NULL, PF_HUGE_DIST,
+                              NULL, PF_HUGE_DIST, false, EmptyNodeAddress, false, false);
+        if (count > 0) {
+            route.assign(found, found + count);
+            CPathNode *last = ThePaths.FindNodePointer(route.back());
+            CPathNode *wanted = ThePaths.FindNodePointer(targetNode);
+            if (!last || !wanted || MoonNodeDistance(last, wanted) > 120.0f)
+                route.clear();
+        }
+        // ...and A* over the whole loaded node graph takes over for the rest of the map. Mission road blocks are not a
+        // reason for a GPS line to give up, so a second pass ignores the switched-off bits the scripts set.
+        if (route.empty())
+            MoonFindRouteAStar(startNode, targetNode, route);
+        if (route.empty())
+            MoonFindRouteAStar(startNode, targetNode, route, true);
+        // The traffic graph is directed; when the outward path is cut, the same road exists the other way.
+        if (route.empty()) {
+            std::vector<CNodeAddress> reversed;
+            if (MoonFindRouteAStar(targetNode, startNode, reversed, true)) {
+                std::reverse(reversed.begin(), reversed.end());
+                route = reversed;
+            }
+        }
+    }
 
     lua_newtable(L);
     int added = 0;
-    for (int i = 0; i < count; i++) {
-        CPathNode *node = ThePaths.FindNodePointer(nodes[i]);
-        if (!node)
-            continue;
-        const CVector position = node->GetCoors();
-        lua_newtable(L);
-        lua_pushnumber(L, position.x);
-        lua_setfield(L, -2, "x");
-        lua_pushnumber(L, position.y);
-        lua_setfield(L, -2, "y");
-        lua_pushnumber(L, position.z);
-        lua_setfield(L, -2, "z");
-        lua_rawseti(L, -2, ++added);
+    if (route.size() > (size_t)maxNodes) {
+        // Keep the ends and spread the rest evenly: maxNodes is a drawing budget, not a road budget.
+        for (int i = 0; i < maxNodes; i++) {
+            const size_t index = (size_t)i * (route.size() - 1) / (size_t)(maxNodes - 1);
+            CPathNode *node = ThePaths.FindNodePointer(route[index]);
+            if (!node)
+                continue;
+            const CVector position = node->GetCoors();
+            lua_newtable(L);
+            lua_pushnumber(L, position.x);
+            lua_setfield(L, -2, "x");
+            lua_pushnumber(L, position.y);
+            lua_setfield(L, -2, "y");
+            lua_pushnumber(L, position.z);
+            lua_setfield(L, -2, "z");
+            lua_rawseti(L, -2, ++added);
+        }
+    } else {
+        for (size_t i = 0; i < route.size(); i++) {
+            CPathNode *node = ThePaths.FindNodePointer(route[i]);
+            if (!node)
+                continue;
+            const CVector position = node->GetCoors();
+            lua_newtable(L);
+            lua_pushnumber(L, position.x);
+            lua_setfield(L, -2, "x");
+            lua_pushnumber(L, position.y);
+            lua_setfield(L, -2, "y");
+            lua_pushnumber(L, position.z);
+            lua_setfield(L, -2, "z");
+            lua_rawseti(L, -2, ++added);
+        }
     }
     return 1;
 }
@@ -1833,6 +2141,12 @@ void MoonRegisterApi(lua_State *L, MoonScript *script)
     lua_register(L, "getNthClosestCarNodeWithHeading", lua_getNthClosestCarNodeWithHeading);
     lua_register(L, "loadPathNodes", lua_loadPathNodes);
     lua_register(L, "findPath", lua_findPath);
+    lua_register(L, "getRadarRect", lua_getRadarRect);
+    lua_register(L, "worldToRadarScreen", lua_worldToRadarScreen);
+    lua_register(L, "getTargetBlipCoordinates", lua_getTargetBlipCoordinates);
+    lua_register(L, "setTargetBlipCoordinates", lua_setTargetBlipCoordinates);
+    lua_register(L, "placeWaypoint", lua_setTargetBlipCoordinates);
+    lua_register(L, "removeWaypoint", lua_removeWaypoint);
     lua_register(L, "getGameGlobal", lua_getGameGlobal);
     lua_register(L, "setGameGlobal", lua_setGameGlobal);
     lua_register(L, "getGameGlobalFloat", lua_getGameGlobalFloat);
