@@ -10,6 +10,7 @@
 // not present; a script that calls them stops with a Lua error in the page log instead of crashing the game.
 #include <emscripten.h>
 #include <emscripten/heap.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +27,7 @@ extern "C" {
 #include "skeleton/skeleton.h"
 #include "Control/Script.h"
 #include "Control/carctrl.h"
+#include "Control/pathfind.h"
 #include "Core/Clock.h"
 #include "Core/Pad.h"
 #include "Core/Timer.h"
@@ -1130,6 +1132,151 @@ int lua_getObjectPointerHandle(lua_State *L)
     return 1;
 }
 
+void MoonPushNode(lua_State *L, CNodeAddress address, bool withHeading)
+{
+    CPathNode *node = ThePaths.FindNodePointer(address);
+    if (!node) {
+        lua_pushnumber(L, 0);
+        lua_pushnumber(L, 0);
+        lua_pushnumber(L, 0);
+        if (withHeading)
+            lua_pushnumber(L, 0);
+        return;
+    }
+    const CVector position = node->GetCoors();
+    lua_pushnumber(L, position.x);
+    lua_pushnumber(L, position.y);
+    lua_pushnumber(L, position.z);
+    if (withHeading) {
+        float heading = 0.0f;
+        if (node->NumberAdjNodes > 0) {
+            const CNodeAddress adjacent =
+                ThePaths.pAdjacentNodes[address.GetRegion()][node->IndexAdjacentNodes];
+            CPathNode *next = ThePaths.FindNodePointer(adjacent);
+            if (next) {
+                const CVector nextPosition = next->GetCoors();
+                heading = atan2f(nextPosition.x - position.x, nextPosition.y - position.y);
+            }
+        }
+        lua_pushnumber(L, heading);
+    }
+}
+
+int lua_getClosestCarNode(lua_State *L)
+{
+    const CNodeAddress node = ThePaths.FindNodeClosestToCoors(
+        CVector((float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2),
+                (float)luaL_checknumber(L, 3)),
+        PFGRAPH_CARS, PF_HUGE_DIST, false, false, false, false, false);
+    MoonPushNode(L, node, false);
+    return 3;
+}
+
+int lua_getClosestCharNode(lua_State *L)
+{
+    const CNodeAddress node = ThePaths.FindNodeClosestToCoors(
+        CVector((float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2),
+                (float)luaL_checknumber(L, 3)),
+        PFGRAPH_PEDS, PF_HUGE_DIST, false, false, false, false, false);
+    MoonPushNode(L, node, false);
+    return 3;
+}
+
+int lua_getClosestCarNodeWithHeading(lua_State *L)
+{
+    const CNodeAddress node = ThePaths.FindNodeClosestToCoors(
+        CVector((float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2),
+                (float)luaL_checknumber(L, 3)),
+        PFGRAPH_CARS, PF_HUGE_DIST, false, false, false, false, false);
+    MoonPushNode(L, node, true);
+    return 4;
+}
+
+int lua_getNthClosestCarNode(lua_State *L)
+{
+    CNodeAddress previous;
+    const CNodeAddress node = ThePaths.FindNthNodeClosestToCoors(
+        CVector((float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2),
+                (float)luaL_checknumber(L, 3)),
+        PFGRAPH_CARS, PF_HUGE_DIST, false, false, luaL_optint(L, 4, 0), false, false, &previous);
+    MoonPushNode(L, node, false);
+    return 3;
+}
+
+int lua_getNthClosestCarNodeWithHeading(lua_State *L)
+{
+    CNodeAddress previous;
+    const CNodeAddress node = ThePaths.FindNthNodeClosestToCoors(
+        CVector((float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2),
+                (float)luaL_checknumber(L, 3)),
+        PFGRAPH_CARS, PF_HUGE_DIST, false, false, luaL_optint(L, 4, 0), false, false, &previous);
+    MoonPushNode(L, node, true);
+    return 4;
+}
+
+int lua_loadPathNodes(lua_State *L)
+{
+    int first = luaL_optint(L, 1, 0);
+    int last = luaL_optint(L, 2, NUM_PATH_MAP_AREAS - 1);
+    if (first < 0)
+        first = 0;
+    if (last >= NUM_PATH_MAP_AREAS)
+        last = NUM_PATH_MAP_AREAS - 1;
+    int loaded = 0;
+    for (int region = first; region <= last; region++) {
+        if (ThePaths.pNodes[region])
+            continue;
+        ThePaths.LoadPathFindData(region);
+        if (ThePaths.pNodes[region])
+            loaded++;
+    }
+    lua_pushinteger(L, loaded);
+    return 1;
+}
+
+int lua_findPath(lua_State *L)
+{
+    const float startX = (float)luaL_checknumber(L, 1);
+    const float startY = (float)luaL_checknumber(L, 2);
+    const float startZ = (float)luaL_checknumber(L, 3);
+    const float targetX = (float)luaL_checknumber(L, 4);
+    const float targetY = (float)luaL_checknumber(L, 5);
+    const float targetZ = (float)luaL_checknumber(L, 6);
+    int maxNodes = luaL_optint(L, 7, 512);
+    if (maxNodes < 1)
+        maxNodes = 1;
+    if (maxNodes > 1024)
+        maxNodes = 1024;
+
+    const CVector start(startX, startY, startZ);
+    const CVector target(targetX, targetY, targetZ);
+    ThePaths.SetPathsNeededAtPosition(start);
+    ThePaths.SetPathsNeededAtPosition(target);
+
+    CNodeAddress nodes[1024];
+    Int16 count = 0;
+    ThePaths.DoPathSearch(PFGRAPH_CARS, start, CNodeAddress(), target, nodes, &count, maxNodes, NULL, PF_HUGE_DIST,
+                          NULL, PF_HUGE_DIST, false, EmptyNodeAddress, false, false);
+
+    lua_newtable(L);
+    int added = 0;
+    for (int i = 0; i < count; i++) {
+        CPathNode *node = ThePaths.FindNodePointer(nodes[i]);
+        if (!node)
+            continue;
+        const CVector position = node->GetCoors();
+        lua_newtable(L);
+        lua_pushnumber(L, position.x);
+        lua_setfield(L, -2, "x");
+        lua_pushnumber(L, position.y);
+        lua_setfield(L, -2, "y");
+        lua_pushnumber(L, position.z);
+        lua_setfield(L, -2, "z");
+        lua_rawseti(L, -2, ++added);
+    }
+    return 1;
+}
+
 int lua_getGameGlobal(lua_State *L)
 {
     const int index = luaL_checkint(L, 1);
@@ -1679,6 +1826,13 @@ void MoonRegisterApi(lua_State *L, MoonScript *script)
     lua_register(L, "getCharPointerHandle", lua_getCharPointerHandle);
     lua_register(L, "getCarPointerHandle", lua_getCarPointerHandle);
     lua_register(L, "getObjectPointerHandle", lua_getObjectPointerHandle);
+    lua_register(L, "getClosestCarNode", lua_getClosestCarNode);
+    lua_register(L, "getClosestCharNode", lua_getClosestCharNode);
+    lua_register(L, "getClosestCarNodeWithHeading", lua_getClosestCarNodeWithHeading);
+    lua_register(L, "getNthClosestCarNode", lua_getNthClosestCarNode);
+    lua_register(L, "getNthClosestCarNodeWithHeading", lua_getNthClosestCarNodeWithHeading);
+    lua_register(L, "loadPathNodes", lua_loadPathNodes);
+    lua_register(L, "findPath", lua_findPath);
     lua_register(L, "getGameGlobal", lua_getGameGlobal);
     lua_register(L, "setGameGlobal", lua_setGameGlobal);
     lua_register(L, "getGameGlobalFloat", lua_getGameGlobalFloat);
