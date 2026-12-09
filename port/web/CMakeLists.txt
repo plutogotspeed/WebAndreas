@@ -249,6 +249,9 @@ target_link_libraries(gta_sa PRIVATE gtasa_web_flags)
 # is the ceiling; the heaps it keeps came to 50 MB with a level loaded.
 target_link_options(gta_sa PRIVATE
   -O1
+  # binaryen 134's wasm-emscripten-finalize crashes on this module's DWARF once the Lua runtime is linked in; the
+  # deployed build has no use for it, and a debug user can raise this again for a one-off link.
+  -g0
   # The game creates the CD-stream reader, the audio fade/stream threads and the hang watchdog (6 in all, plus the
   # user-radio writer when it is used). 16 pre-spawned workers cost 32 MB of wasm heap in 2 MB stacks before any game
   # data loads; 8 leaves two spare workers. Emscripten still spawns another worker on demand if a ninth is ever needed.

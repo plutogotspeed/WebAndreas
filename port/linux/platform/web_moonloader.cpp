@@ -9,6 +9,7 @@
 // basic vehicle creation. Functions that need PC addresses (memory.*), SA-MP/SAMPFUNCS, D3D9/Dxut or native plugins are
 // not present; a script that calls them stops with a Lua error in the page log instead of crashing the game.
 #include <emscripten.h>
+#include <emscripten/heap.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +27,7 @@ extern "C" {
 #include "Control/Script.h"
 #include "Control/carctrl.h"
 #include "Core/Clock.h"
+#include "Core/Pad.h"
 #include "Core/Timer.h"
 #include "Core/World.h"
 #include "Core/player.h"
@@ -79,6 +81,157 @@ MoonScript *MoonGetScript(lua_State *L)
     MoonScript *script = (MoonScript *)lua_touserdata(L, -1);
     lua_pop(L, 1);
     return script;
+}
+
+// Game objects get handles in a reserved virtual range, not their wasm pointers: the scripts treat them as MoonLoader
+// pointers, add struct offsets to them, and pass them to memory.read/write. A handle is base + slot * stride, so the
+// offset inside the object survives translation while it can never collide with a wasm heap address or a PC address.
+// Static PC globals can be registered with PortMoonLoaderMapAddress and are translated the same way.
+const uint32_t MOON_HANDLE_BASE = 0xF0000000u;
+const uint32_t MOON_HANDLE_STRIDE = 0x10000u;
+const int MAX_MOON_HANDLES = 4096;
+
+struct MoonHandle
+{
+    void *ptr;
+    uint32_t base;
+    bool live;
+};
+
+struct MoonStaticAddress
+{
+    uintptr_t original;
+    uintptr_t wasm;
+    size_t size;
+};
+
+MoonHandle moonHandles[MAX_MOON_HANDLES];
+int moonHandleCount;
+MoonStaticAddress moonStaticAddresses[64];
+int moonStaticAddressCount;
+
+uint32_t MoonHandleFor(void *ptr)
+{
+    if (!ptr)
+        return 0;
+    for (int i = 0; i < moonHandleCount; i++) {
+        if (moonHandles[i].live && moonHandles[i].ptr == ptr)
+            return moonHandles[i].base;
+    }
+    if (moonHandleCount >= MAX_MOON_HANDLES)
+        return 0;
+    MoonHandle &handle = moonHandles[moonHandleCount];
+    handle.ptr = ptr;
+    handle.base = MOON_HANDLE_BASE + (uint32_t)moonHandleCount * MOON_HANDLE_STRIDE;
+    handle.live = true;
+    moonHandleCount++;
+    return handle.base;
+}
+
+uint32_t MoonHandleArg(lua_State *L, int index)
+{
+    // Lua 5.1 numbers are doubles; the top handle range has bit 31 set, so going through int64 first keeps the bit
+    // pattern instead of relying on a negative double-to-unsigned conversion.
+    return (uint32_t)(Int64)luaL_checknumber(L, index);
+}
+
+uintptr_t MoonAddressArg(lua_State *L, int index)
+{
+    return (uintptr_t)(UInt64)(Int64)luaL_checknumber(L, index);
+}
+
+void MoonReleaseHandle(void *ptr)
+{
+    for (int i = 0; i < moonHandleCount; i++) {
+        if (moonHandles[i].live && moonHandles[i].ptr == ptr)
+            moonHandles[i].live = false;
+    }
+}
+
+void *MoonHandlePtr(uint32_t address)
+{
+    if (address < MOON_HANDLE_BASE)
+        return NULL;
+    const uint32_t slot = (address - MOON_HANDLE_BASE) / MOON_HANDLE_STRIDE;
+    if (slot >= (uint32_t)moonHandleCount)
+        return NULL;
+    MoonHandle &handle = moonHandles[slot];
+    if (!handle.live)
+        return NULL;
+    return (UInt8 *)handle.ptr + (address - handle.base);
+}
+
+bool PortMoonLoaderMapAddress(uintptr_t original, void *wasm, size_t size)
+{
+    if (!wasm || !size || moonStaticAddressCount >= 64)
+        return false;
+    MoonStaticAddress &entry = moonStaticAddresses[moonStaticAddressCount++];
+    entry.original = original;
+    entry.wasm = (uintptr_t)wasm;
+    entry.size = size;
+    return true;
+}
+
+// Original PC addresses of the globals MoonLoader scripts reach by hardcoded address. The values come from
+// gta-reversed's StaticRef declarations (the PC 1.0 layout); each maps to this decompilation's own symbol. Scripts add
+// the original field offsets inside a mapped range, so the struct copies must stay layout-compatible (they are).
+void MoonMapCommonAddresses()
+{
+    PortMoonLoaderMapAddress(0xB7CD98, &CWorld::Players, sizeof(CWorld::Players));
+    PortMoonLoaderMapAddress(0xB7CD74, &CWorld::PlayerInFocus, sizeof(CWorld::PlayerInFocus));
+    PortMoonLoaderMapAddress(0xB7CD73, &CWorld::bDoingCarCollisions, sizeof(CWorld::bDoingCarCollisions));
+    PortMoonLoaderMapAddress(0xB7CD72, &CWorld::bNoMoreCollisionTorque, sizeof(CWorld::bNoMoreCollisionTorque));
+    PortMoonLoaderMapAddress(0xB7CD6E, &CWorld::bForceProcessControl, sizeof(CWorld::bForceProcessControl));
+    PortMoonLoaderMapAddress(0xB7CD6D, &CWorld::bProcessCutsceneOnly, sizeof(CWorld::bProcessCutsceneOnly));
+    PortMoonLoaderMapAddress(0xB7CD6C, &CWorld::bSecondShift, sizeof(CWorld::bSecondShift));
+    PortMoonLoaderMapAddress(0xB7CD71, &CWorld::bIncludeDeadPeds, sizeof(CWorld::bIncludeDeadPeds));
+    PortMoonLoaderMapAddress(0xB7CD70, &CWorld::bIncludeCarTyres, sizeof(CWorld::bIncludeCarTyres));
+    PortMoonLoaderMapAddress(0xB7CD6F, &CWorld::bIncludeBikers, sizeof(CWorld::bIncludeBikers));
+    PortMoonLoaderMapAddress(0xB7CD68, &CWorld::pIgnoreEntity, sizeof(CWorld::pIgnoreEntity));
+    PortMoonLoaderMapAddress(0xB7CD64, &CWorld::fWeaponSpreadRate, sizeof(CWorld::fWeaponSpreadRate));
+    PortMoonLoaderMapAddress(0xB7CD60, &CWorld::ms_iProcessLineNumCrossings, sizeof(CWorld::ms_iProcessLineNumCrossings));
+    PortMoonLoaderMapAddress(0xB7CD78, &CWorld::ms_nCurrentScanCode, sizeof(CWorld::ms_nCurrentScanCode));
+
+    PortMoonLoaderMapAddress(0xA49960, CTheScripts::ScriptSpace, sizeof(CTheScripts::ScriptSpace));
+
+    PortMoonLoaderMapAddress(0xB70150, &CClock::ms_nGameClockSeconds, sizeof(CClock::ms_nGameClockSeconds));
+    PortMoonLoaderMapAddress(0xB70152, &CClock::ms_nGameClockMinutes, sizeof(CClock::ms_nGameClockMinutes));
+    PortMoonLoaderMapAddress(0xB70153, &CClock::ms_nGameClockHours, sizeof(CClock::ms_nGameClockHours));
+    PortMoonLoaderMapAddress(0xB70154, &CClock::ms_nGameClockDays, sizeof(CClock::ms_nGameClockDays));
+    PortMoonLoaderMapAddress(0xB70155, &CClock::ms_nGameClockMonths, sizeof(CClock::ms_nGameClockMonths));
+
+    PortMoonLoaderMapAddress(0xB7CB84, &CTimer::m_snTimeInMilliseconds, sizeof(CTimer::m_snTimeInMilliseconds));
+    PortMoonLoaderMapAddress(0xB7CB5C, &CTimer::ms_fTimeStep, sizeof(CTimer::ms_fTimeStep));
+    PortMoonLoaderMapAddress(0xB7CB58, &CTimer::ms_fTimeStepNonClipped, sizeof(CTimer::ms_fTimeStepNonClipped));
+
+    PortMoonLoaderMapAddress(0xB73190, &CPad::NewKeyState, sizeof(CPad::NewKeyState));
+    PortMoonLoaderMapAddress(0xB72F20, &CPad::OldKeyState, sizeof(CPad::OldKeyState));
+
+    PortMoonLoaderMapAddress(0xBAACC0, &CHud::m_BigMessage, sizeof(CHud::m_BigMessage));
+}
+
+UInt8 *MoonResolveAddress(uintptr_t address, size_t size)
+{
+    if (address >= MOON_HANDLE_BASE) {
+        const uint32_t slot = (address - MOON_HANDLE_BASE) / MOON_HANDLE_STRIDE;
+        if (slot < (uint32_t)moonHandleCount) {
+            MoonHandle &handle = moonHandles[slot];
+            const size_t offset = (size_t)(address - handle.base);
+            if (handle.live && offset <= MOON_HANDLE_STRIDE && size <= MOON_HANDLE_STRIDE - offset)
+                return (UInt8 *)handle.ptr + offset;
+            return NULL;
+        }
+    }
+    for (int i = 0; i < moonStaticAddressCount; i++) {
+        const MoonStaticAddress &entry = moonStaticAddresses[i];
+        if (address >= entry.original && address - entry.original <= entry.size &&
+            size <= entry.size - (size_t)(address - entry.original))
+            return (UInt8 *)(entry.wasm + (address - entry.original));
+    }
+    const uintptr_t heap = (uintptr_t)emscripten_get_heap_size();
+    if (address < heap && size <= heap - address)
+        return (UInt8 *)address;
+    return NULL;
 }
 
 // The mounted folder is Emscripten's FS; use it from JavaScript, as the CLEO loader does.
@@ -335,7 +488,7 @@ int lua_setTimeOfDay(lua_State *L)
 
 int lua_getCharCoordinates(lua_State *L)
 {
-    CPed *ped = (CPed *)(uintptr_t)luaL_checknumber(L, 1);
+    CPed *ped = (CPed *)MoonHandlePtr(MoonHandleArg(L, 1));
     if (!ped)
         return 0;
     CVector pos = ped->GetPosition();
@@ -347,7 +500,7 @@ int lua_getCharCoordinates(lua_State *L)
 
 int lua_setCharCoordinates(lua_State *L)
 {
-    CPed *ped = (CPed *)(uintptr_t)luaL_checknumber(L, 1);
+    CPed *ped = (CPed *)MoonHandlePtr(MoonHandleArg(L, 1));
     const float x = (float)luaL_checknumber(L, 2);
     const float y = (float)luaL_checknumber(L, 3);
     const float z = (float)luaL_checknumber(L, 4);
@@ -358,14 +511,14 @@ int lua_setCharCoordinates(lua_State *L)
 
 int lua_getCharHeading(lua_State *L)
 {
-    CPed *ped = (CPed *)(uintptr_t)luaL_checknumber(L, 1);
+    CPed *ped = (CPed *)MoonHandlePtr(MoonHandleArg(L, 1));
     lua_pushnumber(L, ped ? ped->m_fCurrentHeading : 0.0f);
     return 1;
 }
 
 int lua_setCharHeading(lua_State *L)
 {
-    CPed *ped = (CPed *)(uintptr_t)luaL_checknumber(L, 1);
+    CPed *ped = (CPed *)MoonHandlePtr(MoonHandleArg(L, 1));
     const float heading = (float)luaL_checknumber(L, 2);
     if (ped)
         ped->SetCurrentHeading(heading);
@@ -374,14 +527,14 @@ int lua_setCharHeading(lua_State *L)
 
 int lua_getCharHealth(lua_State *L)
 {
-    CPed *ped = (CPed *)(uintptr_t)luaL_checknumber(L, 1);
+    CPed *ped = (CPed *)MoonHandlePtr(MoonHandleArg(L, 1));
     lua_pushinteger(L, ped ? (lua_Integer)ped->GetHealth() : 0);
     return 1;
 }
 
 int lua_setCharHealth(lua_State *L)
 {
-    CPed *ped = (CPed *)(uintptr_t)luaL_checknumber(L, 1);
+    CPed *ped = (CPed *)MoonHandlePtr(MoonHandleArg(L, 1));
     const float health = (float)luaL_checknumber(L, 2);
     if (ped)
         ped->m_nHealth = health;
@@ -391,7 +544,7 @@ int lua_setCharHealth(lua_State *L)
 int lua_getPlayerChar(lua_State *L)
 {
     (void)L;
-    lua_pushinteger(L, (lua_Integer)(uintptr_t)FindPlayerPed());
+    lua_pushinteger(L, (lua_Integer)MoonHandleFor(FindPlayerPed()));
     return 1;
 }
 
@@ -465,24 +618,26 @@ int lua_createCar(lua_State *L)
     const float y = (float)luaL_checknumber(L, 3);
     const float z = (float)luaL_checknumber(L, 4);
     CVehicle *vehicle = CCarCtrl::CreateCarForScript(model, CVector(x, y, z), false);
-    lua_pushinteger(L, (lua_Integer)(uintptr_t)vehicle);
+    lua_pushinteger(L, (lua_Integer)MoonHandleFor(vehicle));
     return 1;
 }
 
 int lua_deleteCar(lua_State *L)
 {
-    CVehicle *vehicle = (CVehicle *)(uintptr_t)luaL_checknumber(L, 1);
+    const uint32_t handle = MoonHandleArg(L, 1);
+    CVehicle *vehicle = (CVehicle *)MoonHandlePtr(handle);
     if (vehicle) {
         CWorld::Remove(vehicle);
         CWorld::RemoveReferencesToDeletedObject(vehicle);
         delete vehicle;
+        MoonReleaseHandle(vehicle);
     }
     return 0;
 }
 
 int lua_getCarCoordinates(lua_State *L)
 {
-    CVehicle *vehicle = (CVehicle *)(uintptr_t)luaL_checknumber(L, 1);
+    CVehicle *vehicle = (CVehicle *)MoonHandlePtr(MoonHandleArg(L, 1));
     if (!vehicle)
         return 0;
     CVector pos = vehicle->GetPosition();
@@ -494,7 +649,7 @@ int lua_getCarCoordinates(lua_State *L)
 
 int lua_setCarCoordinates(lua_State *L)
 {
-    CVehicle *vehicle = (CVehicle *)(uintptr_t)luaL_checknumber(L, 1);
+    CVehicle *vehicle = (CVehicle *)MoonHandlePtr(MoonHandleArg(L, 1));
     const float x = (float)luaL_checknumber(L, 2);
     const float y = (float)luaL_checknumber(L, 3);
     const float z = (float)luaL_checknumber(L, 4);
@@ -505,45 +660,45 @@ int lua_setCarCoordinates(lua_State *L)
 
 int lua_storeCarCharIsIn(lua_State *L)
 {
-    CPed *ped = (CPed *)(uintptr_t)luaL_checknumber(L, 1);
+    CPed *ped = (CPed *)MoonHandlePtr(MoonHandleArg(L, 1));
     CVehicle *vehicle = NULL;
     if (ped && ped->m_nPedFlags.bInVehicle)
         vehicle = ped->m_pMyVehicle;
-    lua_pushinteger(L, (lua_Integer)(uintptr_t)vehicle);
+    lua_pushinteger(L, (lua_Integer)MoonHandleFor(vehicle));
     return 1;
 }
 
 int lua_isCharInAnyCar(lua_State *L)
 {
-    CPed *ped = (CPed *)(uintptr_t)luaL_checknumber(L, 1);
+    CPed *ped = (CPed *)MoonHandlePtr(MoonHandleArg(L, 1));
     lua_pushboolean(L, ped && ped->m_nPedFlags.bInVehicle);
     return 1;
 }
 
 int lua_isCharOnFoot(lua_State *L)
 {
-    CPed *ped = (CPed *)(uintptr_t)luaL_checknumber(L, 1);
+    CPed *ped = (CPed *)MoonHandlePtr(MoonHandleArg(L, 1));
     lua_pushboolean(L, ped && !ped->m_nPedFlags.bInVehicle);
     return 1;
 }
 
 int lua_getCharModel(lua_State *L)
 {
-    CEntity *entity = (CEntity *)(uintptr_t)luaL_checknumber(L, 1);
+    CEntity *entity = (CEntity *)MoonHandlePtr(MoonHandleArg(L, 1));
     lua_pushinteger(L, entity ? entity->GetModelIndex() : 0);
     return 1;
 }
 
 int lua_getCarModel(lua_State *L)
 {
-    CEntity *entity = (CEntity *)(uintptr_t)luaL_checknumber(L, 1);
+    CEntity *entity = (CEntity *)MoonHandlePtr(MoonHandleArg(L, 1));
     lua_pushinteger(L, entity ? entity->GetModelIndex() : 0);
     return 1;
 }
 
 int lua_doesVehicleExist(lua_State *L)
 {
-    lua_pushboolean(L, luaL_checknumber(L, 1) != 0);
+    lua_pushboolean(L, MoonHandlePtr(MoonHandleArg(L, 1)) != NULL);
     return 1;
 }
 
@@ -553,9 +708,466 @@ int lua_isGameWindowForeground(lua_State *L)
     return 1;
 }
 
+int lua_getCharPointer(lua_State *L)
+{
+    lua_pushnumber(L, luaL_checknumber(L, 1));
+    return 1;
+}
+
+int lua_getCarPointer(lua_State *L)
+{
+    lua_pushnumber(L, luaL_checknumber(L, 1));
+    return 1;
+}
+
+int lua_getObjectPointer(lua_State *L)
+{
+    lua_pushnumber(L, luaL_checknumber(L, 1));
+    return 1;
+}
+
+int lua_memory_read(lua_State *L)
+{
+    const uintptr_t address = MoonAddressArg(L, 1);
+    const size_t size = (size_t)luaL_checkinteger(L, 2);
+    UInt8 *p = MoonResolveAddress(address, size);
+    if (!p) {
+        lua_pushnil(L);
+        return 1;
+    }
+    Int64 value = 0;
+    switch (size) {
+    case 1: value = *(Int8 *)p; break;
+    case 2: { Int16 v; memcpy(&v, p, 2); value = v; break; }
+    case 4: { Int32 v; memcpy(&v, p, 4); value = v; break; }
+    case 8: { Int64 v; memcpy(&v, p, 8); value = v; break; }
+    default: lua_pushnil(L); return 1;
+    }
+    lua_pushnumber(L, (lua_Number)value);
+    return 1;
+}
+
+int lua_memory_write(lua_State *L)
+{
+    const uintptr_t address = MoonAddressArg(L, 1);
+    const lua_Number number = luaL_checknumber(L, 2);
+    const size_t size = (size_t)luaL_checkinteger(L, 3);
+    UInt8 *p = MoonResolveAddress(address, size);
+    if (!p)
+        return 0;
+    UInt64 value = (UInt64)number;
+    switch (size) {
+    case 1: { UInt8 v = (UInt8)value; memcpy(p, &v, 1); break; }
+    case 2: { UInt16 v = (UInt16)value; memcpy(p, &v, 2); break; }
+    case 4: { UInt32 v = (UInt32)value; memcpy(p, &v, 4); break; }
+    case 8: { UInt64 v = value; memcpy(p, &v, 8); break; }
+    default: break;
+    }
+    return 0;
+}
+
+int lua_memory_getint8(lua_State *L)
+{
+    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 1);
+    lua_pushnumber(L, p ? (lua_Number)*(Int8 *)p : 0);
+    return 1;
+}
+
+int lua_memory_getint16(lua_State *L)
+{
+    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 2);
+    Int16 v = 0;
+    if (p)
+        memcpy(&v, p, 2);
+    lua_pushnumber(L, (lua_Number)v);
+    return 1;
+}
+
+int lua_memory_getint32(lua_State *L)
+{
+    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 4);
+    Int32 v = 0;
+    if (p)
+        memcpy(&v, p, 4);
+    lua_pushnumber(L, (lua_Number)v);
+    return 1;
+}
+
+int lua_memory_getint64(lua_State *L)
+{
+    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 8);
+    Int64 v = 0;
+    if (p)
+        memcpy(&v, p, 8);
+    lua_pushnumber(L, (lua_Number)v);
+    return 1;
+}
+
+int lua_memory_getuint8(lua_State *L)
+{
+    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 1);
+    lua_pushnumber(L, p ? (lua_Number)*(UInt8 *)p : 0);
+    return 1;
+}
+
+int lua_memory_getuint16(lua_State *L)
+{
+    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 2);
+    UInt16 v = 0;
+    if (p)
+        memcpy(&v, p, 2);
+    lua_pushnumber(L, (lua_Number)v);
+    return 1;
+}
+
+int lua_memory_getuint32(lua_State *L)
+{
+    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 4);
+    UInt32 v = 0;
+    if (p)
+        memcpy(&v, p, 4);
+    lua_pushnumber(L, (lua_Number)v);
+    return 1;
+}
+
+int lua_memory_getuint64(lua_State *L)
+{
+    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 8);
+    UInt64 v = 0;
+    if (p)
+        memcpy(&v, p, 8);
+    lua_pushnumber(L, (lua_Number)v);
+    return 1;
+}
+
+int lua_memory_getfloat(lua_State *L)
+{
+    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 4);
+    float v = 0.0f;
+    if (p)
+        memcpy(&v, p, 4);
+    lua_pushnumber(L, (lua_Number)v);
+    return 1;
+}
+
+int lua_memory_getdouble(lua_State *L)
+{
+    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 8);
+    double v = 0.0;
+    if (p)
+        memcpy(&v, p, 8);
+    lua_pushnumber(L, (lua_Number)v);
+    return 1;
+}
+
+int lua_memory_setint8(lua_State *L)
+{
+    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 1);
+    if (p) {
+        Int8 v = (Int8)luaL_checknumber(L, 2);
+        memcpy(p, &v, 1);
+    }
+    return 0;
+}
+
+int lua_memory_setint16(lua_State *L)
+{
+    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 2);
+    if (p) {
+        Int16 v = (Int16)luaL_checknumber(L, 2);
+        memcpy(p, &v, 2);
+    }
+    return 0;
+}
+
+int lua_memory_setint32(lua_State *L)
+{
+    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 4);
+    if (p) {
+        Int32 v = (Int32)luaL_checknumber(L, 2);
+        memcpy(p, &v, 4);
+    }
+    return 0;
+}
+
+int lua_memory_setint64(lua_State *L)
+{
+    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 8);
+    if (p) {
+        Int64 v = (Int64)luaL_checknumber(L, 2);
+        memcpy(p, &v, 8);
+    }
+    return 0;
+}
+
+int lua_memory_setuint8(lua_State *L) { return lua_memory_setint8(L); }
+int lua_memory_setuint16(lua_State *L) { return lua_memory_setint16(L); }
+int lua_memory_setuint32(lua_State *L) { return lua_memory_setint32(L); }
+int lua_memory_setuint64(lua_State *L) { return lua_memory_setint64(L); }
+
+int lua_memory_setfloat(lua_State *L)
+{
+    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 4);
+    if (p) {
+        float v = (float)luaL_checknumber(L, 2);
+        memcpy(p, &v, 4);
+    }
+    return 0;
+}
+
+int lua_memory_setdouble(lua_State *L)
+{
+    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 8);
+    if (p) {
+        double v = (double)luaL_checknumber(L, 2);
+        memcpy(p, &v, 8);
+    }
+    return 0;
+}
+
+int lua_memory_tostring(lua_State *L)
+{
+    const uintptr_t address = MoonAddressArg(L, 1);
+    size_t size = (size_t)luaL_optinteger(L, 2, 0);
+    size_t probe = size ? size : 4096;
+    UInt8 *p = MoonResolveAddress(address, probe);
+    while (!p && probe > 1) {
+        probe /= 2;
+        p = MoonResolveAddress(address, probe);
+    }
+    if (!p) {
+        lua_pushstring(L, "");
+        return 1;
+    }
+    if (!size)
+        size = strnlen((const char *)p, probe);
+    lua_pushlstring(L, (const char *)p, size);
+    return 1;
+}
+
+int lua_memory_tohex(lua_State *L)
+{
+    const uintptr_t address = MoonAddressArg(L, 1);
+    size_t size = (size_t)luaL_checkinteger(L, 2);
+    if (size > 4096)
+        size = 4096;
+    UInt8 *p = MoonResolveAddress(address, size);
+    if (!p) {
+        lua_pushstring(L, "");
+        return 1;
+    }
+    static const char digits[] = "0123456789ABCDEF";
+    char text[8193];
+    for (size_t i = 0; i < size; i++) {
+        text[i * 2] = digits[p[i] >> 4];
+        text[i * 2 + 1] = digits[p[i] & 15];
+    }
+    text[size * 2] = 0;
+    lua_pushstring(L, text);
+    return 1;
+}
+
+int lua_memory_hex2bin(lua_State *L)
+{
+    const char *hex = luaL_checkstring(L, 1);
+    const size_t length = strlen(hex) / 2;
+    if (lua_gettop(L) >= 3) {
+        const uintptr_t address = MoonAddressArg(L, 2);
+        size_t size = (size_t)luaL_checkinteger(L, 3);
+        if (size > length)
+            size = length;
+        UInt8 *p = MoonResolveAddress(address, size);
+        if (!p)
+            return 0;
+        for (size_t i = 0; i < size; i++) {
+            char pair[3] = {hex[i * 2], hex[i * 2 + 1], 0};
+            p[i] = (UInt8)strtoul(pair, NULL, 16);
+        }
+        return 0;
+    }
+    char *out = (char *)malloc(length ? length : 1);
+    if (!out) {
+        lua_pushstring(L, "");
+        return 1;
+    }
+    for (size_t i = 0; i < length; i++) {
+        char pair[3] = {hex[i * 2], hex[i * 2 + 1], 0};
+        out[i] = (char)strtoul(pair, NULL, 16);
+    }
+    lua_pushlstring(L, out, length);
+    free(out);
+    return 1;
+}
+
+int lua_memory_copy(lua_State *L)
+{
+    const uintptr_t dest = MoonAddressArg(L, 1);
+    const uintptr_t src = MoonAddressArg(L, 2);
+    const size_t size = (size_t)luaL_checkinteger(L, 3);
+    UInt8 *d = MoonResolveAddress(dest, size);
+    UInt8 *s = MoonResolveAddress(src, size);
+    if (d && s)
+        memmove(d, s, size);
+    return 0;
+}
+
+int lua_memory_compare(lua_State *L)
+{
+    const uintptr_t a = MoonAddressArg(L, 1);
+    const uintptr_t b = MoonAddressArg(L, 2);
+    const size_t size = (size_t)luaL_checkinteger(L, 3);
+    UInt8 *pa = MoonResolveAddress(a, size);
+    UInt8 *pb = MoonResolveAddress(b, size);
+    lua_pushboolean(L, pa && pb && memcmp(pa, pb, size) == 0);
+    return 1;
+}
+
+int lua_memory_fill(lua_State *L)
+{
+    const uintptr_t address = MoonAddressArg(L, 1);
+    const int value = luaL_checkint(L, 2);
+    const size_t size = (size_t)luaL_checkinteger(L, 3);
+    UInt8 *p = MoonResolveAddress(address, size);
+    if (p)
+        memset(p, value, size);
+    return 0;
+}
+
+int lua_memory_strptr(lua_State *L)
+{
+    const char *text = luaL_checkstring(L, 1);
+    lua_pushnumber(L, (lua_Number)(uintptr_t)text);
+    return 1;
+}
+
+int lua_memory_unprotect(lua_State *L)
+{
+    (void)L;
+    lua_pushnumber(L, 0);
+    return 1;
+}
+
+int lua_memory_protect(lua_State *L)
+{
+    (void)L;
+    lua_pushnumber(L, 0);
+    return 1;
+}
+
+int lua_memory_getstruct(lua_State *L)
+{
+    const uintptr_t address = MoonAddressArg(L, 1) + (uintptr_t)luaL_checkinteger(L, 2);
+    const size_t size = (size_t)luaL_optinteger(L, 3, 4);
+    UInt8 *p = MoonResolveAddress(address, size);
+    UInt32 value = 0;
+    if (p) {
+        if (size >= 4) { memcpy(&value, p, 4); }
+        else if (size >= 2) { UInt16 v; memcpy(&v, p, 2); value = v; }
+        else if (size >= 1) { value = *p; }
+    }
+    lua_pushnumber(L, (lua_Number)value);
+    return 1;
+}
+
+int lua_memory_setstruct(lua_State *L)
+{
+    const uintptr_t address = MoonAddressArg(L, 1) + (uintptr_t)luaL_checkinteger(L, 2);
+    const size_t size = (size_t)luaL_optinteger(L, 3, 4);
+    const UInt32 value = (UInt32)luaL_checknumber(L, 4);
+    UInt8 *p = MoonResolveAddress(address, size);
+    if (p) {
+        if (size >= 4) { memcpy(p, &value, 4); }
+        else if (size >= 2) { UInt16 v = (UInt16)value; memcpy(p, &v, 2); }
+        else if (size >= 1) { *p = (UInt8)value; }
+    }
+    return 0;
+}
+
+int lua_memory_getstructfloat(lua_State *L)
+{
+    const uintptr_t address = MoonAddressArg(L, 1) + (uintptr_t)luaL_checkinteger(L, 2);
+    UInt8 *p = MoonResolveAddress(address, 4);
+    float value = 0.0f;
+    if (p)
+        memcpy(&value, p, 4);
+    lua_pushnumber(L, (lua_Number)value);
+    return 1;
+}
+
+int lua_memory_setstructfloat(lua_State *L)
+{
+    const uintptr_t address = MoonAddressArg(L, 1) + (uintptr_t)luaL_checkinteger(L, 2);
+    const float value = (float)luaL_checknumber(L, 3);
+    UInt8 *p = MoonResolveAddress(address, 4);
+    if (p)
+        memcpy(p, &value, 4);
+    return 0;
+}
+
+int lua_readMemory(lua_State *L)
+{
+    const uintptr_t address = MoonAddressArg(L, 1);
+    const size_t size = (size_t)luaL_checkinteger(L, 2);
+    UInt8 *p = MoonResolveAddress(address, size);
+    if (!p) {
+        lua_pushnumber(L, 0);
+        return 1;
+    }
+    Int64 value = 0;
+    memcpy(&value, p, size > 8 ? 8 : size);
+    lua_pushnumber(L, (lua_Number)value);
+    return 1;
+}
+
+int lua_writeMemory(lua_State *L)
+{
+    const uintptr_t address = MoonAddressArg(L, 1);
+    const size_t size = (size_t)luaL_checkinteger(L, 2);
+    const UInt64 value = (UInt64)luaL_checknumber(L, 3);
+    UInt8 *p = MoonResolveAddress(address, size);
+    if (p)
+        memcpy(p, &value, size > 8 ? 8 : size);
+    return 0;
+}
+
+static const luaL_Reg moon_memory_lib[] = {
+    {"read", lua_memory_read},
+    {"write", lua_memory_write},
+    {"getint8", lua_memory_getint8},
+    {"getint16", lua_memory_getint16},
+    {"getint32", lua_memory_getint32},
+    {"getint64", lua_memory_getint64},
+    {"getuint8", lua_memory_getuint8},
+    {"getuint16", lua_memory_getuint16},
+    {"getuint32", lua_memory_getuint32},
+    {"getuint64", lua_memory_getuint64},
+    {"getfloat", lua_memory_getfloat},
+    {"getdouble", lua_memory_getdouble},
+    {"setint8", lua_memory_setint8},
+    {"setint16", lua_memory_setint16},
+    {"setint32", lua_memory_setint32},
+    {"setint64", lua_memory_setint64},
+    {"setuint8", lua_memory_setuint8},
+    {"setuint16", lua_memory_setuint16},
+    {"setuint32", lua_memory_setuint32},
+    {"setuint64", lua_memory_setuint64},
+    {"setfloat", lua_memory_setfloat},
+    {"setdouble", lua_memory_setdouble},
+    {"tostring", lua_memory_tostring},
+    {"tohex", lua_memory_tohex},
+    {"hex2bin", lua_memory_hex2bin},
+    {"copy", lua_memory_copy},
+    {"compare", lua_memory_compare},
+    {"fill", lua_memory_fill},
+    {"strptr", lua_memory_strptr},
+    {"unprotect", lua_memory_unprotect},
+    {"protect", lua_memory_protect},
+    {NULL, NULL},
+};
+
 void MoonSetPlayerGlobals(lua_State *L)
 {
-    const lua_Integer ped = (lua_Integer)(uintptr_t)FindPlayerPed();
+    const lua_Integer ped = (lua_Integer)MoonHandleFor(FindPlayerPed());
     lua_pushinteger(L, ped);
     lua_setglobal(L, "playerPed");
     lua_pushinteger(L, ped);
@@ -617,6 +1229,16 @@ void MoonRegisterApi(lua_State *L, MoonScript *script)
     lua_register(L, "getCarModel", lua_getCarModel);
     lua_register(L, "doesVehicleExist", lua_doesVehicleExist);
     lua_register(L, "isGameWindowForeground", lua_isGameWindowForeground);
+    lua_register(L, "getCharPointer", lua_getCharPointer);
+    lua_register(L, "getCarPointer", lua_getCarPointer);
+    lua_register(L, "getObjectPointer", lua_getObjectPointer);
+    lua_register(L, "readMemory", lua_readMemory);
+    lua_register(L, "writeMemory", lua_writeMemory);
+    lua_register(L, "getStructElement", lua_memory_getstruct);
+    lua_register(L, "setStructElement", lua_memory_setstruct);
+    lua_register(L, "getStructFloatElement", lua_memory_getstructfloat);
+    lua_register(L, "setStructFloatElement", lua_memory_setstructfloat);
+    luaL_register(L, "memory", moon_memory_lib);
 
     MoonSetPlayerGlobals(L);
     if (luaL_dostring(L, "package.path = '/game/moonloader/?.lua;/game/moonloader/?/init.lua;"
@@ -730,6 +1352,7 @@ void PortMoonLoaderUpdate()
         if (CTheScripts::pIdleScripts == NULL || FindPlayerPed() == NULL)
             return;
         moonLoaded = true;
+        MoonMapCommonAddresses();
         MoonLoadScripts();
     }
     if (moonScriptCount == 0)
