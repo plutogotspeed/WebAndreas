@@ -274,6 +274,8 @@ extern "C" bool PortMoonLoaderKeyState(int code)
 
 extern "C" int PortImGuiMouseX() { return PortMouseX; }
 extern "C" int PortImGuiMouseY() { return PortMouseY; }
+extern "C" int PortWindowCanvasWidth() { return canvasWidth; }
+extern "C" int PortWindowCanvasHeight() { return canvasHeight; }
 
 // the DOM's KeyboardEvent.code names, as the game's RsKeyCodes (skeleton.h)
 static int TranslateWebKey(const char *key)
@@ -340,6 +342,8 @@ static int TranslateWebKey(const char *key)
     return rsNULL;
 }
 
+extern "C" void PortMoonLoaderWindowKey(const char *key, int down);
+
 bool PortWindowPollEvent(PortEvent *event)
 {
     if (PortWindowFrameLimitReached()) {
@@ -351,6 +355,7 @@ bool PortWindowPollEvent(PortEvent *event)
     while (gtasa_input_pop(&type, &down, &x, &y, (intptr_t)key)) {
         switch (type) {
         case 1: {  // a key
+            PortMoonLoaderWindowKey(key, down != 0);
             const int code = TranslateWebKey(key);
             if (code >= 0 && code < 2048)
                 PortKeyState[code] = down != 0;
@@ -604,6 +609,7 @@ extern void emu_ShutdownImm();
 extern void _rwOpenGLIm2DClose();
 extern void PortCleoUpdate();
 extern void PortMoonLoaderUpdate();
+extern "C" void PortMoonLoaderWindowKey(const char *key, int down);
 extern "C" void PortImGuiFrame(int width, int height);
 
 // Called from PortWindowSwap under memory pressure. These are the port's disposable caches/scratch buffers; active

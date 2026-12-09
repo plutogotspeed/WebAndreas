@@ -39,6 +39,8 @@ extern "C" {
 #include "Vehicles/Vehicle.h"
 
 extern "C" bool PortMoonLoaderKeyState(int code);
+extern "C" int PortWindowCanvasWidth();
+extern "C" int PortWindowCanvasHeight();
 extern "C" void MoonImGuiRegister(lua_State *L);
 void MoonMapGeneratedAddresses();
 
@@ -53,6 +55,10 @@ struct MoonScript
 {
     char file[128];
     char title[64];
+    char authors[96];
+    char version[40];
+    char description[160];
+    char url[128];
     lua_State *L;
     lua_State *thread;
     int threadRef;
@@ -75,6 +81,7 @@ bool moonShiftNow;
 bool moonShiftPrev;
 
 char moonMetaKey;
+char moonEventsKey;
 
 MoonScript *MoonGetScript(lua_State *L)
 {
@@ -424,12 +431,135 @@ int lua_script_name(lua_State *L)
     return 0;
 }
 
-int lua_script_author(lua_State *L) { (void)L; return 0; }
-int lua_script_version(lua_State *L) { (void)L; return 0; }
-int lua_script_description(lua_State *L) { (void)L; return 0; }
+int lua_script_author(lua_State *L)
+{
+    MoonScript *script = MoonGetScript(L);
+    if (script && lua_isstring(L, 1)) {
+        strncpy(script->authors, lua_tostring(L, 1), sizeof(script->authors) - 1);
+        script->authors[sizeof(script->authors) - 1] = 0;
+    }
+    return 0;
+}
+
+int lua_script_authors(lua_State *L)
+{
+    MoonScript *script = MoonGetScript(L);
+    if (!script)
+        return 0;
+    script->authors[0] = 0;
+    const int count = lua_gettop(L);
+    for (int i = 1; i <= count; i++) {
+        if (!lua_isstring(L, i))
+            continue;
+        if (script->authors[0])
+            strncat(script->authors, ", ", sizeof(script->authors) - strlen(script->authors) - 1);
+        strncat(script->authors, lua_tostring(L, i), sizeof(script->authors) - strlen(script->authors) - 1);
+    }
+    return 0;
+}
+
+int lua_script_version(lua_State *L)
+{
+    MoonScript *script = MoonGetScript(L);
+    if (script && lua_isstring(L, 1)) {
+        strncpy(script->version, lua_tostring(L, 1), sizeof(script->version) - 1);
+        script->version[sizeof(script->version) - 1] = 0;
+    }
+    return 0;
+}
+
+int lua_script_description(lua_State *L)
+{
+    MoonScript *script = MoonGetScript(L);
+    if (script && lua_isstring(L, 1)) {
+        strncpy(script->description, lua_tostring(L, 1), sizeof(script->description) - 1);
+        script->description[sizeof(script->description) - 1] = 0;
+    }
+    return 0;
+}
+
 int lua_script_moonloader(lua_State *L) { (void)L; return 0; }
 int lua_script_properties(lua_State *L) { (void)L; return 0; }
-int lua_script_url(lua_State *L) { (void)L; return 0; }
+
+int lua_script_url(lua_State *L)
+{
+    MoonScript *script = MoonGetScript(L);
+    if (script && lua_isstring(L, 1)) {
+        strncpy(script->url, lua_tostring(L, 1), sizeof(script->url) - 1);
+        script->url[sizeof(script->url) - 1] = 0;
+    }
+    return 0;
+}
+
+int lua_thisScript(lua_State *L)
+{
+    MoonScript *script = MoonGetScript(L);
+    lua_newtable(L);
+    if (script) {
+        lua_pushstring(L, script->title[0] ? script->title : script->file);
+        lua_setfield(L, -2, "name");
+        lua_pushstring(L, script->file);
+        lua_setfield(L, -2, "filename");
+        lua_pushfstring(L, "/game/moonloader/%s", script->file);
+        lua_setfield(L, -2, "path");
+        lua_pushstring(L, script->description);
+        lua_setfield(L, -2, "description");
+        lua_pushstring(L, script->authors);
+        lua_setfield(L, -2, "authors");
+        lua_pushstring(L, script->version);
+        lua_setfield(L, -2, "version");
+        lua_pushstring(L, script->url);
+        lua_setfield(L, -2, "url");
+        lua_pushinteger(L, 0);
+        lua_setfield(L, -2, "id");
+    }
+    return 1;
+}
+
+int lua_getWorkingDirectory(lua_State *L)
+{
+    lua_pushstring(L, "/game/moonloader");
+    return 1;
+}
+
+int lua_getGameDirectory(lua_State *L)
+{
+    lua_pushstring(L, "/game");
+    return 1;
+}
+
+int lua_getScreenResolution(lua_State *L)
+{
+    lua_pushinteger(L, PortWindowCanvasWidth());
+    lua_pushinteger(L, PortWindowCanvasHeight());
+    return 2;
+}
+
+int lua_isSampLoaded(lua_State *L) { lua_pushboolean(L, 0); return 1; }
+int lua_isSampfuncsLoaded(lua_State *L) { lua_pushboolean(L, 0); return 1; }
+int lua_isSampAvailable(lua_State *L) { lua_pushboolean(L, 0); return 1; }
+int lua_isCleoLoaded(lua_State *L) { lua_pushboolean(L, 1); return 1; }
+int lua_isOpcodesAvailable(lua_State *L) { lua_pushboolean(L, 1); return 1; }
+int lua_isGameVersionOriginal(lua_State *L) { lua_pushboolean(L, 1); return 1; }
+
+int lua_getMoonloaderVersion(lua_State *L)
+{
+    lua_pushinteger(L, 26);
+    return 1;
+}
+
+int lua_getGameVersion(lua_State *L)
+{
+    lua_pushinteger(L, 1);   // major
+    lua_pushinteger(L, 0);   // minor
+    lua_pushinteger(L, 0);   // major revision
+    lua_pushinteger(L, 0);   // minor revision
+    lua_pushinteger(L, 1);   // game: 1 = SA
+    lua_pushinteger(L, 0);   // region
+    lua_pushboolean(L, 0);   // steam
+    lua_pushboolean(L, 0);   // cracked
+    return 8;
+}
 
 int lua_isKeyDown(lua_State *L)
 {
@@ -714,6 +844,253 @@ int lua_isGameWindowForeground(lua_State *L)
     return 1;
 }
 
+void MoonPushEvents(lua_State *L, bool create)
+{
+    lua_pushlightuserdata(L, &moonEventsKey);
+    lua_rawget(L, LUA_REGISTRYINDEX);
+    if (lua_istable(L, -1) || !create)
+        return;
+    lua_pop(L, 1);
+    lua_newtable(L);
+    lua_pushlightuserdata(L, &moonEventsKey);
+    lua_pushvalue(L, -2);
+    lua_rawset(L, LUA_REGISTRYINDEX);
+}
+
+int lua_addEventHandler(lua_State *L)
+{
+    if (!lua_isstring(L, 1) || !lua_isfunction(L, 2))
+        return 0;
+    MoonPushEvents(L, true);
+    lua_pushvalue(L, 1);
+    lua_pushvalue(L, 2);
+    lua_settable(L, -3);
+    lua_pop(L, 1);
+    return 0;
+}
+
+int lua_removeEventHandler(lua_State *L)
+{
+    if (!lua_isstring(L, 1))
+        return 0;
+    MoonPushEvents(L, false);
+    if (lua_istable(L, -1)) {
+        lua_pushvalue(L, 1);
+        lua_pushnil(L);
+        lua_settable(L, -3);
+    }
+    lua_pop(L, 1);
+    return 0;
+}
+
+void MoonDispatchWindowMessage(int msg, int wparam)
+{
+    for (int i = 0; i < moonScriptCount; i++) {
+        MoonScript &script = moonScripts[i];
+        lua_State *L = script.L;
+        if (!L)
+            continue;
+        lua_pushlightuserdata(L, &moonEventsKey);
+        lua_rawget(L, LUA_REGISTRYINDEX);
+        if (!lua_istable(L, -1)) {
+            lua_pop(L, 1);
+            continue;
+        }
+        lua_getfield(L, -1, "onWindowMessage");
+        if (!lua_isfunction(L, -1)) {
+            lua_pop(L, 2);
+            continue;
+        }
+        lua_pushinteger(L, msg);
+        lua_pushinteger(L, wparam);
+        lua_pushinteger(L, 0);
+        if (lua_pcall(L, 3, 0, 0) != 0) {
+            const char *error = lua_tostring(L, -1);
+            fprintf(stderr, "moon: %s onWindowMessage error: %s\n", script.file, error ? error : "unknown");
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+    }
+}
+
+int MoonDomKeyToVk(const char *key)
+{
+    if (!key)
+        return 0;
+    if (!strncmp(key, "Key", 3) && key[3] >= 'A' && key[3] <= 'Z' && !key[4])
+        return key[3];
+    if (!strncmp(key, "Digit", 5) && key[5] >= '0' && key[5] <= '9' && !key[6])
+        return key[5];
+    if (!strcmp(key, "Space")) return 0x20;
+    if (!strcmp(key, "Enter")) return 0x0D;
+    if (!strcmp(key, "Escape")) return 0x1B;
+    if (!strcmp(key, "Tab")) return 0x09;
+    if (!strcmp(key, "Backspace")) return 0x08;
+    if (!strcmp(key, "Delete")) return 0x2E;
+    if (!strcmp(key, "Insert")) return 0x2D;
+    if (!strcmp(key, "Home")) return 0x24;
+    if (!strcmp(key, "End")) return 0x23;
+    if (!strcmp(key, "PageUp")) return 0x21;
+    if (!strcmp(key, "PageDown")) return 0x22;
+    if (!strcmp(key, "ArrowLeft")) return 0x25;
+    if (!strcmp(key, "ArrowUp")) return 0x26;
+    if (!strcmp(key, "ArrowRight")) return 0x27;
+    if (!strcmp(key, "ArrowDown")) return 0x28;
+    if (!strcmp(key, "ShiftLeft") || !strcmp(key, "ShiftRight")) return 0x10;
+    if (!strcmp(key, "ControlLeft") || !strcmp(key, "ControlRight")) return 0x11;
+    if (!strcmp(key, "AltLeft") || !strcmp(key, "AltRight")) return 0x12;
+    if (key[0] == 'F' && key[1] >= '1' && key[1] <= '9') {
+        int value = key[1] - '0';
+        if (key[2] >= '0' && key[2] <= '2' && !key[3])
+            value = value * 10 + (key[2] - '0');
+        if (value >= 1 && value <= 12)
+            return 0x6F + value;
+    }
+    return 0;
+}
+
+void MoonWindowKey(const char *key, int down)
+{
+    const int vk = MoonDomKeyToVk(key);
+    if (vk)
+        MoonDispatchWindowMessage(down ? 0x100 : 0x101, vk);
+}
+
+void MoonSetPackageLoaded(lua_State *L, const char *module, const char *globalTable)
+{
+    lua_getglobal(L, "package");
+    if (!lua_istable(L, -1)) {
+        lua_pop(L, 1);
+        return;
+    }
+    lua_getfield(L, -1, "loaded");
+    if (lua_istable(L, -1)) {
+        lua_getglobal(L, globalTable);
+        lua_setfield(L, -2, module);
+    }
+    lua_pop(L, 2);
+}
+
+UInt32 MoonBitValue(lua_State *L, int index)
+{
+    return (UInt32)(Int64)luaL_checknumber(L, index);
+}
+
+int lua_bit_band(lua_State *L)
+{
+    UInt32 value = 0xFFFFFFFFu;
+    const int count = lua_gettop(L);
+    for (int i = 1; i <= count; i++)
+        value &= MoonBitValue(L, i);
+    lua_pushnumber(L, (lua_Number)(Int32)value);
+    return 1;
+}
+
+int lua_bit_bor(lua_State *L)
+{
+    UInt32 value = 0;
+    const int count = lua_gettop(L);
+    for (int i = 1; i <= count; i++)
+        value |= MoonBitValue(L, i);
+    lua_pushnumber(L, (lua_Number)(Int32)value);
+    return 1;
+}
+
+int lua_bit_bxor(lua_State *L)
+{
+    UInt32 value = 0;
+    const int count = lua_gettop(L);
+    for (int i = 1; i <= count; i++)
+        value ^= MoonBitValue(L, i);
+    lua_pushnumber(L, (lua_Number)(Int32)value);
+    return 1;
+}
+
+int lua_bit_bnot(lua_State *L)
+{
+    lua_pushnumber(L, (lua_Number)(Int32)~MoonBitValue(L, 1));
+    return 1;
+}
+
+int lua_bit_lshift(lua_State *L)
+{
+    const UInt32 value = MoonBitValue(L, 1);
+    const int shift = luaL_checkint(L, 2) & 31;
+    lua_pushnumber(L, (lua_Number)(Int32)(value << shift));
+    return 1;
+}
+
+int lua_bit_rshift(lua_State *L)
+{
+    const UInt32 value = MoonBitValue(L, 1);
+    const int shift = luaL_checkint(L, 2) & 31;
+    lua_pushnumber(L, (lua_Number)(Int32)(value >> shift));
+    return 1;
+}
+
+int lua_bit_arshift(lua_State *L)
+{
+    const Int32 value = (Int32)MoonBitValue(L, 1);
+    const int shift = luaL_checkint(L, 2) & 31;
+    lua_pushnumber(L, (lua_Number)(value >> shift));
+    return 1;
+}
+
+int lua_bit_rol(lua_State *L)
+{
+    const UInt32 value = MoonBitValue(L, 1);
+    const int shift = luaL_checkint(L, 2) & 31;
+    lua_pushnumber(L, (lua_Number)(Int32)((value << shift) | (value >> ((32 - shift) & 31))));
+    return 1;
+}
+
+int lua_bit_ror(lua_State *L)
+{
+    const UInt32 value = MoonBitValue(L, 1);
+    const int shift = luaL_checkint(L, 2) & 31;
+    lua_pushnumber(L, (lua_Number)(Int32)((value >> shift) | (value << ((32 - shift) & 31))));
+    return 1;
+}
+
+int lua_bit_bswap(lua_State *L)
+{
+    const UInt32 value = MoonBitValue(L, 1);
+    const UInt32 result = ((value & 0xFF) << 24) | ((value & 0xFF00) << 8) | ((value >> 8) & 0xFF00) |
+                          ((value >> 24) & 0xFF);
+    lua_pushnumber(L, (lua_Number)(Int32)result);
+    return 1;
+}
+
+int lua_bit_tobit(lua_State *L)
+{
+    lua_pushnumber(L, (lua_Number)(Int32)MoonBitValue(L, 1));
+    return 1;
+}
+
+int lua_bit_tohex(lua_State *L)
+{
+    const UInt32 value = MoonBitValue(L, 1);
+    const int digits = luaL_optint(L, 2, 8);
+    char text[9];
+    static const char hex[] = "0123456789abcdef";
+    const int count = digits < 0 ? 8 : (digits > 8 ? 8 : digits);
+    for (int i = 0; i < count; i++) {
+        const int shift = (count - 1 - i) * 4;
+        text[i] = hex[(value >> shift) & 15];
+    }
+    text[count] = 0;
+    lua_pushstring(L, text);
+    return 1;
+}
+
+const luaL_Reg moonBitLibrary[] = {
+    {"band", lua_bit_band}, {"bor", lua_bit_bor}, {"bxor", lua_bit_bxor},
+    {"bnot", lua_bit_bnot}, {"lshift", lua_bit_lshift}, {"rshift", lua_bit_rshift},
+    {"arshift", lua_bit_arshift}, {"rol", lua_bit_rol}, {"ror", lua_bit_ror},
+    {"bswap", lua_bit_bswap}, {"tobit", lua_bit_tobit}, {"tohex", lua_bit_tohex},
+    {NULL, NULL},
+};
+
 int lua_getCharPointer(lua_State *L)
 {
     lua_pushnumber(L, luaL_checknumber(L, 1));
@@ -730,6 +1107,67 @@ int lua_getObjectPointer(lua_State *L)
 {
     lua_pushnumber(L, luaL_checknumber(L, 1));
     return 1;
+}
+
+int lua_getCharPointerHandle(lua_State *L)
+{
+    const uint32_t handle = MoonHandleArg(L, 1);
+    lua_pushinteger(L, MoonHandlePtr(handle) ? (lua_Integer)handle : -1);
+    return 1;
+}
+
+int lua_getCarPointerHandle(lua_State *L)
+{
+    const uint32_t handle = MoonHandleArg(L, 1);
+    lua_pushinteger(L, MoonHandlePtr(handle) ? (lua_Integer)handle : -1);
+    return 1;
+}
+
+int lua_getObjectPointerHandle(lua_State *L)
+{
+    const uint32_t handle = MoonHandleArg(L, 1);
+    lua_pushinteger(L, MoonHandlePtr(handle) ? (lua_Integer)handle : -1);
+    return 1;
+}
+
+int lua_getGameGlobal(lua_State *L)
+{
+    const int index = luaL_checkint(L, 1);
+    if (index < 0 || (size_t)index * 4 + 4 > sizeof(CTheScripts::ScriptSpace)) {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
+    lua_pushinteger(L, *(Int32 *)&CTheScripts::ScriptSpace[index * 4]);
+    return 1;
+}
+
+int lua_setGameGlobal(lua_State *L)
+{
+    const int index = luaL_checkint(L, 1);
+    if (index < 0 || (size_t)index * 4 + 4 > sizeof(CTheScripts::ScriptSpace))
+        return 0;
+    *(Int32 *)&CTheScripts::ScriptSpace[index * 4] = (Int32)luaL_checknumber(L, 2);
+    return 0;
+}
+
+int lua_getGameGlobalFloat(lua_State *L)
+{
+    const int index = luaL_checkint(L, 1);
+    if (index < 0 || (size_t)index * 4 + 4 > sizeof(CTheScripts::ScriptSpace)) {
+        lua_pushnumber(L, 0);
+        return 1;
+    }
+    lua_pushnumber(L, *(float *)&CTheScripts::ScriptSpace[index * 4]);
+    return 1;
+}
+
+int lua_setGameGlobalFloat(lua_State *L)
+{
+    const int index = luaL_checkint(L, 1);
+    if (index < 0 || (size_t)index * 4 + 4 > sizeof(CTheScripts::ScriptSpace))
+        return 0;
+    *(float *)&CTheScripts::ScriptSpace[index * 4] = (float)luaL_checknumber(L, 2);
+    return 0;
 }
 
 int lua_memory_read(lua_State *L)
@@ -1194,7 +1632,7 @@ void MoonRegisterApi(lua_State *L, MoonScript *script)
     lua_register(L, "print", lua_print);
     lua_register(L, "script_name", lua_script_name);
     lua_register(L, "script_author", lua_script_author);
-    lua_register(L, "script_authors", lua_script_author);
+    lua_register(L, "script_authors", lua_script_authors);
     lua_register(L, "script_version", lua_script_version);
     lua_register(L, "script_description", lua_script_description);
     lua_register(L, "script_moonloader", lua_script_moonloader);
@@ -1238,13 +1676,37 @@ void MoonRegisterApi(lua_State *L, MoonScript *script)
     lua_register(L, "getCharPointer", lua_getCharPointer);
     lua_register(L, "getCarPointer", lua_getCarPointer);
     lua_register(L, "getObjectPointer", lua_getObjectPointer);
+    lua_register(L, "getCharPointerHandle", lua_getCharPointerHandle);
+    lua_register(L, "getCarPointerHandle", lua_getCarPointerHandle);
+    lua_register(L, "getObjectPointerHandle", lua_getObjectPointerHandle);
+    lua_register(L, "getGameGlobal", lua_getGameGlobal);
+    lua_register(L, "setGameGlobal", lua_setGameGlobal);
+    lua_register(L, "getGameGlobalFloat", lua_getGameGlobalFloat);
+    lua_register(L, "setGameGlobalFloat", lua_setGameGlobalFloat);
     lua_register(L, "readMemory", lua_readMemory);
     lua_register(L, "writeMemory", lua_writeMemory);
     lua_register(L, "getStructElement", lua_memory_getstruct);
     lua_register(L, "setStructElement", lua_memory_setstruct);
     lua_register(L, "getStructFloatElement", lua_memory_getstructfloat);
     lua_register(L, "setStructFloatElement", lua_memory_setstructfloat);
+    lua_register(L, "thisScript", lua_thisScript);
+    lua_register(L, "getWorkingDirectory", lua_getWorkingDirectory);
+    lua_register(L, "getGameDirectory", lua_getGameDirectory);
+    lua_register(L, "getScreenResolution", lua_getScreenResolution);
+    lua_register(L, "isSampLoaded", lua_isSampLoaded);
+    lua_register(L, "isSampfuncsLoaded", lua_isSampfuncsLoaded);
+    lua_register(L, "isSampAvailable", lua_isSampAvailable);
+    lua_register(L, "isCleoLoaded", lua_isCleoLoaded);
+    lua_register(L, "isOpcodesAvailable", lua_isOpcodesAvailable);
+    lua_register(L, "isGameVersionOriginal", lua_isGameVersionOriginal);
+    lua_register(L, "getMoonloaderVersion", lua_getMoonloaderVersion);
+    lua_register(L, "getGameVersion", lua_getGameVersion);
+    lua_register(L, "addEventHandler", lua_addEventHandler);
+    lua_register(L, "removeEventHandler", lua_removeEventHandler);
     luaL_register(L, "memory", moon_memory_lib);
+    luaL_register(L, "bit", moonBitLibrary);
+    MoonSetPackageLoaded(L, "bit", "bit");
+    MoonSetPackageLoaded(L, "memory", "memory");
     MoonImGuiRegister(L);
 
     MoonSetPlayerGlobals(L);
@@ -1355,6 +1817,11 @@ void MoonResume(MoonScript &script, UInt32 now)
 extern "C" bool PortMoonLoaderMapAddressExternal(uintptr_t original, void *wasm, size_t size)
 {
     return PortMoonLoaderMapAddress(original, wasm, size);
+}
+
+extern "C" void PortMoonLoaderWindowKey(const char *key, int down)
+{
+    MoonWindowKey(key, down);
 }
 
 void PortMoonLoaderUpdate()
