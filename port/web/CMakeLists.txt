@@ -225,7 +225,8 @@ endif()
 # (docs/web-port.md#phases, phases 4-5 replace the null audio and movies).
 set(PLATFORM_GAME_SOURCES ${LINUX_PORT}/platform/osw_linux.cpp ${LINUX_PORT}/platform/cdstream_linux.cpp
     ${LINUX_PORT}/platform/aliases.cpp ${LINUX_PORT}/platform/web_cleo.cpp
-    ${LINUX_PORT}/platform/web_moonloader.cpp ${WINDOW_SOURCE}
+    ${LINUX_PORT}/platform/web_moonloader.cpp ${LINUX_PORT}/platform/web_moonloader_addresses.cpp
+    ${WINDOW_SOURCE}
     ${LINUX_PORT}/platform/window_frames.cpp ${RENDER_SOURCE}
     ${LINUX_PORT}/stubs/usertracks_null.cpp)
 set(PLATFORM_SOURCES ${LINUX_PORT}/platform/win32.cpp ${LINUX_PORT}/platform/crt.c ${LINUX_PORT}/platform/paths.cpp
@@ -239,6 +240,8 @@ target_include_directories(gtasa_platform PRIVATE ${ROOT}/src/Game ${ROOT}/src/R
 foreach(source ${PLATFORM_GAME_SOURCES})
   set_property(SOURCE ${source} APPEND PROPERTY COMPILE_OPTIONS ${GAME_CXX_OPTIONS})
 endforeach()
+# The generated address table trips many private/incomplete names at once while it is being curated.
+set_source_files_properties(${LINUX_PORT}/platform/web_moonloader_addresses.cpp PROPERTIES COMPILE_OPTIONS "-ferror-limit=200")
 add_executable(gta_sa $<TARGET_OBJECTS:gtasa_game> $<TARGET_OBJECTS:gtasa_renderware>
                $<TARGET_OBJECTS:gtasa_thirdparty> $<TARGET_OBJECTS:gtasa_lua>
                $<TARGET_OBJECTS:gtasa_platform> ${RENDERER_OBJECTS})

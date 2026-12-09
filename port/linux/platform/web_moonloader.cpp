@@ -39,6 +39,7 @@ extern "C" {
 #include "Vehicles/Vehicle.h"
 
 extern "C" bool PortMoonLoaderKeyState(int code);
+void MoonMapGeneratedAddresses();
 
 namespace {
 
@@ -107,7 +108,7 @@ struct MoonStaticAddress
 
 MoonHandle moonHandles[MAX_MOON_HANDLES];
 int moonHandleCount;
-MoonStaticAddress moonStaticAddresses[64];
+MoonStaticAddress moonStaticAddresses[1024];
 int moonStaticAddressCount;
 
 uint32_t MoonHandleFor(void *ptr)
@@ -163,7 +164,7 @@ void *MoonHandlePtr(uint32_t address)
 
 bool PortMoonLoaderMapAddress(uintptr_t original, void *wasm, size_t size)
 {
-    if (!wasm || !size || moonStaticAddressCount >= 64)
+    if (!wasm || !size || moonStaticAddressCount >= 1024)
         return false;
     MoonStaticAddress &entry = moonStaticAddresses[moonStaticAddressCount++];
     entry.original = original;
@@ -208,6 +209,10 @@ void MoonMapCommonAddresses()
     PortMoonLoaderMapAddress(0xB72F20, &CPad::OldKeyState, sizeof(CPad::OldKeyState));
 
     PortMoonLoaderMapAddress(0xBAACC0, &CHud::m_BigMessage, sizeof(CHud::m_BigMessage));
+
+    // The rest of gta-reversed's StaticRefs whose class/member exists as a public static here, in a separate
+    // translation unit so its many headers do not complicate the Lua code.
+    MoonMapGeneratedAddresses();
 }
 
 UInt8 *MoonResolveAddress(uintptr_t address, size_t size)
@@ -1344,6 +1349,11 @@ void MoonResume(MoonScript &script, UInt32 now)
 }
 
 }  // namespace
+
+extern "C" bool PortMoonLoaderMapAddressExternal(uintptr_t original, void *wasm, size_t size)
+{
+    return PortMoonLoaderMapAddress(original, wasm, size);
+}
 
 void PortMoonLoaderUpdate()
 {
