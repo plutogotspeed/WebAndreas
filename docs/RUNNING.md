@@ -127,6 +127,8 @@ On first load the page shows the San Andreas-style WebAndreas launcher before th
 
 Put CLEO scripts in `cleo/` inside a mod zip/folder (`.cs`, `.cs3`, `.cs4`). The port has an experimental CLEO core: vanilla SCM commands run through the game VM, and the core handles the CLEO end and integer-math commands. It does not run native CLEO plugins or map arbitrary PC memory addresses (`0A8C`/`0A8D`); unsupported custom opcodes stop that script with a log line. `.cleo` files are native plugin DLLs, not scripts, and are skipped along with `.asi`/`.dll` files.
 
+Put MoonLoader scripts in `moonloader/` inside a mod zip/folder (`.lua`). The port has an experimental Lua 5.1 runtime with a MoonLoader-compatible core: `wait`/coroutines, `print`, script metadata, keyboard state, clocks and time of day, player coordinates/heading/health/money, `printStringNow`/`printHelpString`, model streaming, and basic vehicle creation/coordinates. It does not run `moonloader.asi`, SAMPFUNCS/SA-MP, D3D9/Dxut code, PC memory addresses (`memory.*`) or native plugins; a missing function stops that script with a Lua error in the page log.
+
 Files inside an IMG archive cannot be replaced by the overlay because the game reads IMG entries by offset; repack the IMG for those. ASI and ModLoader plugins are Windows binaries and cannot execute inside the wasm port.
 
 The launcher's background photographs are optional local art: put them in `port/web/www/launcher/` (the generated site copies that folder) and they cross-fade behind the menu. They are not part of the source repository.

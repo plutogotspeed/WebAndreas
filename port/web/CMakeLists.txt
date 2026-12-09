@@ -148,6 +148,13 @@ target_compile_definitions(gtasa_thirdparty PRIVATE PNG_USER_MEM_SUPPORTED PNG_N
                            PNG_NO_WRITE_tIME)
 target_compile_options(gtasa_thirdparty PRIVATE -w)
 
+# Lua 5.1 for the MoonLoader-compatible runtime (port/linux/platform/web_moonloader.cpp): MoonLoader scripts are Lua,
+# and their game-facing API can be rebuilt on this decompilation; only the Windows moonloader.asi shell cannot run.
+file(GLOB LUA_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/lua/*.c)
+add_library(gtasa_lua OBJECT ${LUA_SOURCES})
+target_include_directories(gtasa_lua PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/lua)
+target_compile_options(gtasa_lua PRIVATE -w -std=gnu99 -pthread)
+
 # The renderer (phase 3, docs/web-port.md#it-renders-2026-12-05-phase-3): the Linux port's renderer/ — Android's RWMBR GL ES 2 driver
 # (driver/mbr, rq, rq/es2, gl2toes2), its world and Im3D pipelines (world/pipe/p2/mbr, src/pipe/p2/mbr), its skin2 and
 # matfx pipelines (plugin/skin2/mbr, plugin/matfx/mbr) and PC's custom building/car pipelines (renderer/pipes/) — on
@@ -217,7 +224,8 @@ endif()
 # aliases), its null audio device, null movies and null user tracks, the renderer's device code, and the window
 # (docs/web-port.md#phases, phases 4-5 replace the null audio and movies).
 set(PLATFORM_GAME_SOURCES ${LINUX_PORT}/platform/osw_linux.cpp ${LINUX_PORT}/platform/cdstream_linux.cpp
-    ${LINUX_PORT}/platform/aliases.cpp ${LINUX_PORT}/platform/web_cleo.cpp ${WINDOW_SOURCE}
+    ${LINUX_PORT}/platform/aliases.cpp ${LINUX_PORT}/platform/web_cleo.cpp
+    ${LINUX_PORT}/platform/web_moonloader.cpp ${WINDOW_SOURCE}
     ${LINUX_PORT}/platform/window_frames.cpp ${RENDER_SOURCE}
     ${LINUX_PORT}/stubs/usertracks_null.cpp)
 set(PLATFORM_SOURCES ${LINUX_PORT}/platform/win32.cpp ${LINUX_PORT}/platform/crt.c ${LINUX_PORT}/platform/paths.cpp
@@ -226,12 +234,14 @@ set(PLATFORM_SOURCES ${LINUX_PORT}/platform/win32.cpp ${LINUX_PORT}/platform/crt
     ${LINUX_PORT}/stubs/movie_null.cpp ${VORBIS_SOURCE})
 add_library(gtasa_platform OBJECT ${PLATFORM_SOURCES} ${PLATFORM_GAME_SOURCES})
 target_link_libraries(gtasa_platform PRIVATE gtasa_web_flags)
-target_include_directories(gtasa_platform PRIVATE ${ROOT}/src/Game ${ROOT}/src/RenderWare)
+target_include_directories(gtasa_platform PRIVATE ${ROOT}/src/Game ${ROOT}/src/RenderWare
+                           ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/lua)
 foreach(source ${PLATFORM_GAME_SOURCES})
   set_property(SOURCE ${source} APPEND PROPERTY COMPILE_OPTIONS ${GAME_CXX_OPTIONS})
 endforeach()
 add_executable(gta_sa $<TARGET_OBJECTS:gtasa_game> $<TARGET_OBJECTS:gtasa_renderware>
-               $<TARGET_OBJECTS:gtasa_thirdparty> $<TARGET_OBJECTS:gtasa_platform> ${RENDERER_OBJECTS})
+               $<TARGET_OBJECTS:gtasa_thirdparty> $<TARGET_OBJECTS:gtasa_lua>
+               $<TARGET_OBJECTS:gtasa_platform> ${RENDERER_OBJECTS})
 set_target_properties(gta_sa PROPERTIES LINKER_LANGUAGE CXX SUFFIX ".js")
 target_link_libraries(gta_sa PRIVATE gtasa_web_flags)
 

@@ -261,6 +261,15 @@ EM_JS(void, gtasa_cursor_visible, (int show), {
     postMessage({type: 'cursor', show: show !== 0});
 });
 
+// Per-frame key state for the MoonLoader-compatible Lua runtime. The game receives translated RsKeyCodes; a Lua script
+// asks in Windows virtual-key numbers, which the runtime maps back before reading this.
+static bool PortKeyState[2048];
+
+extern "C" bool PortMoonLoaderKeyState(int code)
+{
+    return code >= 0 && code < 2048 && PortKeyState[code];
+}
+
 // the DOM's KeyboardEvent.code names, as the game's RsKeyCodes (skeleton.h)
 static int TranslateWebKey(const char *key)
 {
@@ -336,11 +345,15 @@ bool PortWindowPollEvent(PortEvent *event)
     char key[17];
     while (gtasa_input_pop(&type, &down, &x, &y, (intptr_t)key)) {
         switch (type) {
-        case 1:  // a key
+        case 1: {  // a key
+            const int code = TranslateWebKey(key);
+            if (code >= 0 && code < 2048)
+                PortKeyState[code] = down != 0;
             event->type = PORT_EVENT_KEY;
             event->down = down != 0;
-            event->key = TranslateWebKey(key);
+            event->key = code;
             return true;
+        }
         case 3:  // the absolute mouse position, for the menus
             event->type = PORT_EVENT_MOUSE_MOVE;
             event->x = x;
@@ -583,6 +596,7 @@ extern void ES2TrimTexturePool();
 extern void emu_ShutdownImm();
 extern void _rwOpenGLIm2DClose();
 extern void PortCleoUpdate();
+extern void PortMoonLoaderUpdate();
 
 // Called from PortWindowSwap under memory pressure. These are the port's disposable caches/scratch buffers; active
 // textures, meshes and game resources are untouched.
@@ -760,6 +774,7 @@ void PortWindowSwap(bool vsync)
                           PortLivePrograms, ES2CachedPixelShaderCount(), ES2CachedVertexShaderCount(),
                           PortTextureBytes, PortVertexBufferBytes, PortIndexBufferBytes);
     PortCleoUpdate();
+    PortMoonLoaderUpdate();
     swaps++;
 }
 

@@ -202,7 +202,7 @@ body.touch #touchcontrols { display: block; }
     </div>
     <div id="launch-mods-panel" class="wa-sheet" hidden>
         <h2>MODS</h2>
-        <p>Loose files, folders, or zip archives. Files replace matching game paths; files inside IMG archives need a repacked IMG. CLEO .cs/.cs3/.cs4 scripts use the experimental runtime; ASI/ModLoader plugins cannot run in the browser.</p>
+        <p>Loose files, folders, or zip archives. Files replace matching game paths; files inside IMG archives need a repacked IMG. CLEO .cs/.cs3/.cs4 scripts and MoonLoader .lua scripts use experimental runtimes; ASI/ModLoader plugins cannot run in the browser.</p>
         <div id="launch-mod-list" class="wa-mod-list"></div>
         <div id="launch-mod-note" class="wa-note" style="margin:0 0 10px;min-height:1.2em"></div>
         <div class="wa-row">
@@ -1535,7 +1535,7 @@ function normalizeModPath(raw)
         return null;
     if (parts[0].toLowerCase() === 'modloader')
         parts.shift();
-    const roots = new Set(['models', 'data', 'text', 'audio', 'anim', 'movies', 'cleo']);
+    const roots = new Set(['models', 'data', 'text', 'audio', 'anim', 'movies', 'cleo', 'moonloader']);
     while (parts.length > 1 && !roots.has(parts[0].toLowerCase()))
         parts.shift();
     const first = parts.length ? parts[0].toLowerCase() : '';
@@ -1547,6 +1547,9 @@ function normalizeModPath(raw)
         // not a script, so it stays skipped.
         if (/\.(cs|cs3|cs4)$/i.test(parts[parts.length - 1]))
             return 'cleo/' + parts[parts.length - 1].toLowerCase();
+        // MoonLoader scripts are Lua; the port's MoonLoader-compatible runtime runs them.
+        if (/\.lua$/i.test(parts[parts.length - 1]))
+            return 'moonloader/' + parts[parts.length - 1].toLowerCase();
         return null;
     }
     return parts.join('/').toLowerCase();

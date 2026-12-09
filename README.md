@@ -69,6 +69,8 @@ CLEO `.cs`/`.cs3`/`.cs4` scripts placed under `cleo/` are loaded by an experimen
 
 CLEO5 itself is a Windows ASI project and cannot be compiled into this wasm build; its opcode definitions are the reference for the port core.
 
+MoonLoader `.lua` scripts placed under `moonloader/` are loaded by an experimental port-layer Lua 5.1 runtime. Its first stage supports `wait`/coroutines, `print`, script metadata, keyboard state, game/local clocks and time of day, player coordinates/heading/health/money, `printStringNow`/`printHelpString`, model streaming, and basic vehicle creation/coordinates. It is not full MoonLoader: `moonloader.asi`, SAMPFUNCS/SA-MP, D3D9/Dxut interfaces, PC memory addresses (`memory.*`) and native plugins cannot run; a function outside the supported subset stops that script with a Lua error in the page log.
+
 The launcher cross-fades through San Andreas screenshots supplied locally in `port/web/www/launcher/`; those images are deliberately not committed to the source repository (they are game art). Without them the launcher falls back to its CSS skyline.
 
 The old screenshot, replay and build-name overlays are gone. The launcher is the only page chrome; the game view is clean.
