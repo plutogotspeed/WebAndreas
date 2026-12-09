@@ -306,9 +306,13 @@ if(GTASA_WEB_BROWSER)
     # the page's canvas, registered with Emscripten's GL (platform/webgl_canvas.js, window_webgl.cpp)
     "SHELL:--js-library \"${CMAKE_CURRENT_SOURCE_DIR}/platform/webgl_canvas.js\""
     # --trace's draw counts: window_webgl.cpp wraps these three and counts them (__wrap_gl*)
-    "-Wl,--wrap=glDrawElements" "-Wl,--wrap=glDrawArrays" "-Wl,--wrap=glClear")
+    "-Wl,--wrap=glDrawElements" "-Wl,--wrap=glDrawArrays" "-Wl,--wrap=glClear"
+    # web_moonloader.cpp draws a script route inside the game's radar and frontend-map passes (__wrap_CRadar_*)
+    "-Wl,--wrap=_ZN6CRadar7DrawMapEv" "-Wl,--wrap=_ZN6CRadar9DrawBlipsEv")
 elseif(GTASA_WEB_NODERAWFS)
-  target_link_options(gta_sa PRIVATE -sNODERAWFS=1 -sENVIRONMENT=node)
+  target_link_options(gta_sa PRIVATE -sNODERAWFS=1 -sENVIRONMENT=node
+    "-Wl,--wrap=_ZN6CRadar7DrawMapEv" "-Wl,--wrap=_ZN6CRadar9DrawBlipsEv")
 else()
-  target_link_options(gta_sa PRIVATE -sENVIRONMENT=node,web)
+  target_link_options(gta_sa PRIVATE -sENVIRONMENT=node,web
+    "-Wl,--wrap=_ZN6CRadar7DrawMapEv" "-Wl,--wrap=_ZN6CRadar9DrawBlipsEv")
 endif()

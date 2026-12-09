@@ -34,6 +34,8 @@ extern "C" {
 #include "Control/pathfind.h"
 #include "FrontEnd/Frontend.h"
 #include "FrontEnd/Radar.h"
+#include "Renderer/sprite2d.h"
+#include "RwStuff/handy.h"
 #include "Core/Clock.h"
 #include "Core/Pad.h"
 #include "Core/Timer.h"
@@ -1394,6 +1396,11 @@ int lua_worldToRadarScreen(lua_State *L)
     CVector2D screen;
     CRadar::TransformRealWorldPointToRadarSpace(radar, CVector2D(x, y));
     CRadar::TransformRadarPointToScreenSpace(screen, radar);
+    if (FrontEndMenuManager.DisplayingMap) {
+        // CRadar's frontend-map transform is on the 640 x 448 HUD screen; the map fills the real screen.
+        screen.x *= HUD_MULT_X;
+        screen.y *= HUD_MULT_Y;
+    }
     lua_pushnumber(L, screen.x);
     lua_pushnumber(L, screen.y);
     lua_pushboolean(L, fabsf(radar.x) <= 1.0f && fabsf(radar.y) <= 1.0f);
@@ -1483,6 +1490,227 @@ int lua_removeWaypoint(lua_State *L)
 {
     lua_pushboolean(L, MoonClearWaypoint());
     return 1;
+}
+
+// A route line drawn by the game's own 2D pass (CRadar::DrawMap / CRadar::DrawBlips), not by the ImGui overlay.
+// The map is a streamed texture, so the line is not baked into it; it is rendered with the map's transform, under the
+// radar's disc border and the map's own blips/legend, which is what makes it sit on the map rather than over it.
+#define MOON_MAP_ROUTE_MAX_POINTS 1024
+#define MOON_MAP_ROUTE_MAX_VERTS 8192
+
+struct MoonMapRoutePoint
+{
+    float x, y;
+};
+
+static MoonMapRoutePoint moonMapRoute[MOON_MAP_ROUTE_MAX_POINTS];
+static int moonMapRouteCount;
+static RwIm2DVertex moonMapRouteVerts[MOON_MAP_ROUTE_MAX_VERTS];
+static int moonMapRouteVertCount;
+
+int lua_setMapRoute(lua_State *L)
+{
+    moonMapRouteCount = 0;
+    if (!lua_istable(L, 1))
+        return 0;
+    const int count = lua_objlen(L, 1);
+    for (int i = 1; i <= count && moonMapRouteCount < MOON_MAP_ROUTE_MAX_POINTS; i++) {
+        lua_rawgeti(L, 1, i);
+        if (lua_istable(L, -1)) {
+            lua_getfield(L, -1, "x");
+            lua_getfield(L, -2, "y");
+            if (lua_isnumber(L, -2) && lua_isnumber(L, -1)) {
+                moonMapRoute[moonMapRouteCount].x = (float)lua_tonumber(L, -2);
+                moonMapRoute[moonMapRouteCount].y = (float)lua_tonumber(L, -1);
+                moonMapRouteCount++;
+            }
+            lua_pop(L, 2);
+        }
+        lua_pop(L, 1);
+    }
+    return 0;
+}
+
+int lua_clearMapRoute(lua_State *L)
+{
+    (void)L;
+    moonMapRouteCount = 0;
+    return 0;
+}
+
+bool MoonClipRouteSegment(float &x1, float &y1, float &x2, float &y2, float left, float top, float right, float bottom)
+{
+    const float dx = x2 - x1;
+    const float dy = y2 - y1;
+    float u1 = 0.0f, u2 = 1.0f;
+    const float p[4] = {-dx, dx, -dy, dy};
+    const float q[4] = {x1 - left, right - x1, y1 - top, bottom - y1};
+    for (int i = 0; i < 4; i++) {
+        if (p[i] == 0.0f) {
+            if (q[i] < 0.0f)
+                return false;
+        } else {
+            const float u = q[i] / p[i];
+            if (p[i] < 0.0f) {
+                if (u > u2)
+                    return false;
+                if (u > u1)
+                    u1 = u;
+            } else {
+                if (u < u1)
+                    return false;
+                if (u < u2)
+                    u2 = u;
+            }
+        }
+    }
+    const float nx1 = x1 + u1 * dx;
+    const float ny1 = y1 + u1 * dy;
+    const float nx2 = x1 + u2 * dx;
+    const float ny2 = y1 + u2 * dy;
+    x1 = nx1;
+    y1 = ny1;
+    x2 = nx2;
+    y2 = ny2;
+    return true;
+}
+
+bool MoonClipRouteEllipse(float &x1, float &y1, float &x2, float &y2, float cx, float cy, float rx, float ry)
+{
+    const float dx = x2 - x1;
+    const float dy = y2 - y1;
+    const float fx = (x1 - cx) / rx;
+    const float fy = (y1 - cy) / ry;
+    const float gx = dx / rx;
+    const float gy = dy / ry;
+    const float a = gx * gx + gy * gy;
+    const float b = 2.0f * (fx * gx + fy * gy);
+    const float c = fx * fx + fy * fy - 1.0f;
+    if (a == 0.0f)
+        return c <= 0.0f;
+    const float discriminant = b * b - 4.0f * a * c;
+    if (discriminant < 0.0f)
+        return false;
+    const float root = sqrtf(discriminant);
+    float u1 = (-b - root) / (2.0f * a);
+    float u2 = (-b + root) / (2.0f * a);
+    if (u1 < 0.0f)
+        u1 = 0.0f;
+    if (u2 > 1.0f)
+        u2 = 1.0f;
+    if (u1 > u2)
+        return false;
+    const float nx1 = x1 + u1 * dx;
+    const float ny1 = y1 + u1 * dy;
+    const float nx2 = x1 + u2 * dx;
+    const float ny2 = y1 + u2 * dy;
+    x1 = nx1;
+    y1 = ny1;
+    x2 = nx2;
+    y2 = ny2;
+    return true;
+}
+
+void MoonEmitRouteVertex(float x, float y, const CRGBA &colour)
+{
+    if (moonMapRouteVertCount >= MOON_MAP_ROUTE_MAX_VERTS)
+        return;
+    RwIm2DVertex *vertex = &moonMapRouteVerts[moonMapRouteVertCount++];
+    RwIm2DVertexSetScreenX(vertex, x);
+    RwIm2DVertexSetScreenY(vertex, y);
+    RwIm2DVertexSetScreenZ(vertex, CSprite2d::NearScreenZ);
+    RwIm2DVertexSetRecipCameraZ(vertex, CSprite2d::RecipNearClip);
+    RwIm2DVertexSetU(vertex, 0.0f, CSprite2d::RecipNearClip);
+    RwIm2DVertexSetV(vertex, 0.0f, CSprite2d::RecipNearClip);
+    RwIm2DVertexSetIntRGBA(vertex, colour.red, colour.green, colour.blue, colour.alpha);
+}
+
+void MoonEmitRouteSegment(float x1, float y1, float x2, float y2, float halfWidth, const CRGBA &colour)
+{
+    const float dx = x2 - x1;
+    const float dy = y2 - y1;
+    const float length = sqrtf(dx * dx + dy * dy);
+    if (length < 0.01f || moonMapRouteVertCount + 6 > MOON_MAP_ROUTE_MAX_VERTS)
+        return;
+    const float px = -dy / length * halfWidth;
+    const float py = dx / length * halfWidth;
+    MoonEmitRouteVertex(x1 + px, y1 + py, colour);
+    MoonEmitRouteVertex(x2 + px, y2 + py, colour);
+    MoonEmitRouteVertex(x2 - px, y2 - py, colour);
+    MoonEmitRouteVertex(x1 + px, y1 + py, colour);
+    MoonEmitRouteVertex(x2 - px, y2 - py, colour);
+    MoonEmitRouteVertex(x1 - px, y1 - py, colour);
+}
+
+void MoonDrawMapRoute()
+{
+    if (moonMapRouteCount < 2)
+        return;
+
+    const bool frontendMap = FrontEndMenuManager.DisplayingMap;
+    float left, top, width, height;
+    if (frontendMap) {
+        left = FrontEndMenuManager.StretchX(MAP_WINDOW_LEFT);
+        top = FrontEndMenuManager.StretchY(MAP_WINDOW_TOP);
+        width = FrontEndMenuManager.StretchX(MAP_WINDOW_RIGHT) - left;
+        height = FrontEndMenuManager.StretchY(MAP_WINDOW_BOTTOM) - top;
+    } else {
+        left = SCALE_HUD_X(RADAR_LEFT);
+        top = HUD_BOTTOM_Y(RADAR_TOP_FROM_BOTTOM);
+        width = SCALE_HUD_X(RADAR_WIDTH);
+        height = SCALE_HUD_Y(RADAR_HEIGHT);
+    }
+    if (width <= 0.0f || height <= 0.0f)
+        return;
+
+    const float screenWidth = SCREEN_WIDTH;
+    const float lineWidth = screenWidth / 640.0f * 1.6f;
+    const float widthPx = lineWidth < 2.0f ? 2.0f : lineWidth;
+    const float margin = height * 0.05f < 1.0f ? 1.0f : height * 0.05f;
+    const float right = left + width;
+    const float bottom = top + height;
+    const float centreX = left + width * 0.5f;
+    const float centreY = top + height * 0.5f;
+    const float radiusX = width * 0.5f - margin;
+    const float radiusY = height * 0.5f - margin;
+
+    moonMapRouteVertCount = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        const float halfWidth = (pass == 0 ? widthPx + 2.0f : widthPx) * 0.5f;
+        const CRGBA colour = pass == 0 ? CRGBA(0, 0, 0, 176) : CRGBA(0, 216, 255, 255);
+        for (int i = 1; i < moonMapRouteCount; i++) {
+            CVector2D radarStart, radarEnd, screenStart, screenEnd;
+            CRadar::TransformRealWorldPointToRadarSpace(radarStart,
+                                                        CVector2D(moonMapRoute[i - 1].x, moonMapRoute[i - 1].y));
+            CRadar::TransformRealWorldPointToRadarSpace(radarEnd,
+                                                        CVector2D(moonMapRoute[i].x, moonMapRoute[i].y));
+            CRadar::TransformRadarPointToScreenSpace(screenStart, radarStart);
+            CRadar::TransformRadarPointToScreenSpace(screenEnd, radarEnd);
+            if (frontendMap) {
+                // The frontend map's transform is on the 640 x 448 HUD screen, as its blips' transform is
+                // (CRadar::DrawRadarSprite scales the same way); the map itself fills the real screen.
+                screenStart.x *= HUD_MULT_X;
+                screenStart.y *= HUD_MULT_Y;
+                screenEnd.x *= HUD_MULT_X;
+                screenEnd.y *= HUD_MULT_Y;
+            }
+            float x1 = screenStart.x, y1 = screenStart.y;
+            float x2 = screenEnd.x, y2 = screenEnd.y;
+            const bool visible = frontendMap
+                                     ? MoonClipRouteSegment(x1, y1, x2, y2, left, top, right, bottom)
+                                     : MoonClipRouteEllipse(x1, y1, x2, y2, centreX, centreY, radiusX, radiusY);
+            if (visible)
+                MoonEmitRouteSegment(x1, y1, x2, y2, halfWidth, colour);
+        }
+    }
+    if (moonMapRouteVertCount == 0)
+        return;
+
+    RwRenderStateSet(rwRENDERSTATETEXTURERASTER, NULL);
+    RwRenderStateSet(rwRENDERSTATESHADEMODE, (void *)rwSHADEMODEFLAT);
+    RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
+    RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLNONE);
+    RwIm2DRenderPrimitive_BUGFIX(rwPRIMTYPETRILIST, moonMapRouteVerts, moonMapRouteVertCount);
 }
 
 int lua_loadPathNodes(lua_State *L)
@@ -2147,6 +2375,8 @@ void MoonRegisterApi(lua_State *L, MoonScript *script)
     lua_register(L, "setTargetBlipCoordinates", lua_setTargetBlipCoordinates);
     lua_register(L, "placeWaypoint", lua_setTargetBlipCoordinates);
     lua_register(L, "removeWaypoint", lua_removeWaypoint);
+    lua_register(L, "setMapRoute", lua_setMapRoute);
+    lua_register(L, "clearMapRoute", lua_clearMapRoute);
     lua_register(L, "getGameGlobal", lua_getGameGlobal);
     lua_register(L, "setGameGlobal", lua_setGameGlobal);
     lua_register(L, "getGameGlobalFloat", lua_getGameGlobalFloat);
@@ -2239,6 +2469,9 @@ void MoonLoadScripts()
 void MoonResume(MoonScript &script, UInt32 now)
 {
     for (int guard = 0; guard < 8; guard++) {
+        // Fresh instruction budget each resume: the count hook is a runaway-loop guard for one turn of the script, not
+        // a lifetime quota that eventually stops a healthy script after a few minutes.
+        lua_sethook(script.thread, MoonInstructionHook, LUA_MASKCOUNT, 5000000);
         // A game call inside the script (streaming, model loading) can pump a frame and re-enter this update; the
         // coroutine is still running then, and resuming it twice is the "non-suspended coroutine" error.
         script.running = true;
@@ -2281,6 +2514,25 @@ void MoonResume(MoonScript &script, UInt32 now)
 }
 
 }  // namespace
+
+// The game's own map passes. DrawMap is the HUD radar (CHud::DrawRadar calls it, then draws the disc border over it);
+// DrawBlips is the frontend map's blip pass (Frontend.cpp's PrintMap sets DisplayingMap and calls it). Hooking both puts
+// the route inside the map render, rather than in an ImGui overlay drawn after the whole frame.
+extern "C" void __real__ZN6CRadar7DrawMapEv();
+extern "C" void __wrap__ZN6CRadar7DrawMapEv()
+{
+    __real__ZN6CRadar7DrawMapEv();
+    if (!FrontEndMenuManager.DisplayingMap)
+        MoonDrawMapRoute();
+}
+
+extern "C" void __real__ZN6CRadar9DrawBlipsEv();
+extern "C" void __wrap__ZN6CRadar9DrawBlipsEv()
+{
+    if (FrontEndMenuManager.DisplayingMap)
+        MoonDrawMapRoute();
+    __real__ZN6CRadar9DrawBlipsEv();
+}
 
 extern "C" bool PortMoonLoaderMapAddressExternal(uintptr_t original, void *wasm, size_t size)
 {
