@@ -13,6 +13,8 @@
 | [`getCharMaxHealth`](#getcharmaxhealth) | `getCharMaxHealth(ped)` | float |
 | [`setCharMaxHealth`](#setcharmaxhealth) | `setCharMaxHealth(ped, hp)` |  |
 | [`getCharModel`](#getcharmodel) | `getCharModel(ped)` | int |
+| [`setCharModel`](#setcharmodel) | `setCharModel(ped, model)` |  |
+| [`isCharInAnyTrain`](#ischarinanytrain) | `isCharInAnyTrain(ped)` | bool |
 | [`getCharSpeed`](#getcharspeed) | `getCharSpeed(ped)` | float |
 | [`getCharVelocity`](#getcharvelocity) | `getCharVelocity(ped)` | x, y, z |
 | [`setCharVelocity`](#setcharvelocity) | `setCharVelocity(ped, x, y, z)` |  |
@@ -170,6 +172,31 @@ Ped model id.
 
 ```lua
 print(getCharModel(ped))
+```
+
+## `setCharModel`
+
+```lua
+setCharModel(ped, model)
+```
+
+Changes a ped model.
+
+```lua
+setCharModel(ped, 0)
+```
+
+## `isCharInAnyTrain`
+
+```lua
+isCharInAnyTrain(ped)
+```
+**Returns:** bool
+
+True when on a train.
+
+```lua
+print(isCharInAnyTrain(ped))
 ```
 
 ## `getCharSpeed`

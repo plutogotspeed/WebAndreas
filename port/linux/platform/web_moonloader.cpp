@@ -37,10 +37,15 @@ extern "C" {
 #include "Core/Camera.h"
 #include "Core/Pools.h"
 #include "Core/Wanted.h"
+#include "ModelInfo/AtomicModelInfo.h"
+#include "ModelInfo/ClumpModelInfo.h"
+#include "ModelInfo/ModelInfo.h"
 #include "ModelInfo/VehicleModelInfo.h"
 #include "Objects/Object.h"
 #include "Renderer/weather.h"
+#include "RwStuff/TxdStore.h"
 #include "Audio/AudioEngine.h"
+#include "Animation/AnimManager.h"
 #include "FrontEnd/Frontend.h"
 #include "FrontEnd/Radar.h"
 #include "Renderer/Sprite.h"
@@ -3000,6 +3005,279 @@ int lua_worldToScreen(lua_State *L)
     return 3;
 }
 
+// Custom asset loading. DFF/TXD replace or extend an existing model slot; IFP files add animation blocks. Files are
+// read from the mounted game file system (a mod imported into the browser is mounted there).
+bool MoonLoadDffClump(const char *path, RpClump **out)
+{
+    *out = NULL;
+    RwStream *stream = RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, path);
+    if (!stream)
+        return false;
+    if (RwStreamFindChunk(stream, rwID_CLUMP, NULL, NULL))
+        *out = RpClumpStreamRead(stream);
+    RwStreamClose(stream, NULL);
+    return *out != NULL;
+}
+
+int lua_getModelType(lua_State *L)
+{
+    CBaseModelInfo *info = CModelInfo::GetModelInfo(luaL_checkint(L, 1));
+    lua_pushinteger(L, info ? info->GetModelType() : 0);
+    return 1;
+}
+
+int lua_getModelRwType(lua_State *L)
+{
+    CBaseModelInfo *info = CModelInfo::GetModelInfo(luaL_checkint(L, 1));
+    lua_pushinteger(L, info ? info->GetRwModelType() : 0);
+    return 1;
+}
+
+int lua_loadDff(lua_State *L)
+{
+    const char *path = luaL_checkstring(L, 1);
+    const int modelId = luaL_checkint(L, 2);
+    CBaseModelInfo *info = CModelInfo::GetModelInfo(modelId);
+    if (!info) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    RpClump *clump = NULL;
+    if (!MoonLoadDffClump(path, &clump)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    if (info->GetRwModelType() != rpCLUMP) {
+        RpClumpDestroy(clump);
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    ((CClumpModelInfo *)info)->SetClump(clump);
+    info->AddRef();
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int lua_loadTxd(lua_State *L)
+{
+    const char *path = luaL_checkstring(L, 1);
+    const char *name = luaL_checkstring(L, 2);
+    int slot = CTxdStore::FindTxdSlot(name);
+    if (slot < 0)
+        slot = CTxdStore::AddTxdSlot(name);
+    if (slot < 0 || !CTxdStore::LoadTxd(slot, path)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    CTxdStore::AddRef(slot);
+    lua_pushinteger(L, slot);
+    return 1;
+}
+
+int lua_setModelTxd(lua_State *L)
+{
+    const int modelId = luaL_checkint(L, 1);
+    const char *name = luaL_checkstring(L, 2);
+    CBaseModelInfo *info = CModelInfo::GetModelInfo(modelId);
+    if (!info) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    info->SetTexDictionary(name);
+    info->AddTexDictionaryRef();
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int lua_loadTxdForModel(lua_State *L)
+{
+    const char *path = luaL_checkstring(L, 1);
+    const int modelId = luaL_checkint(L, 2);
+    CBaseModelInfo *info = CModelInfo::GetModelInfo(modelId);
+    if (!info) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    char name[48];
+    static int txdCounter;
+    sprintf(name, "modtxd%d", ++txdCounter);
+    const int slot = CTxdStore::AddTxdSlot(name);
+    if (slot < 0 || !CTxdStore::LoadTxd(slot, path)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    CTxdStore::AddRef(slot);
+    info->SetTexDictionary(name);
+    info->AddTexDictionaryRef();
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int lua_loadIfp(lua_State *L)
+{
+    const char *path = luaL_checkstring(L, 1);
+    FILE *file = fopen(path, "rb");
+    if (!file) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    fclose(file);
+    CAnimManager::LoadAnimFile(path);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int lua_playIfpAnimation(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    const char *name = luaL_checkstring(L, 3);
+    if (!MoonValidPed(ped) || !ped->GetRwObject()) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    for (int i = 0; i < NUM_ANIM_BLOCKS; i++) {
+        CAnimBlock *block = &CAnimManager::ms_aAnimBlocks[i];
+        if (!block->m_loaded || !block->m_name[0])
+            continue;
+        CAnimBlendHierarchy *hierarchy = CAnimManager::GetAnimation(name, block);
+        if (hierarchy) {
+            CAnimManager::BlendAnimation((RpClump *)ped->GetRwObject(), hierarchy, 0, 1.0f);
+            lua_pushboolean(L, 1);
+            return 1;
+        }
+    }
+    lua_pushboolean(L, 0);
+    return 1;
+}
+
+int lua_createObject(lua_State *L)
+{
+    const int model = luaL_checkint(L, 1);
+    const float x = (float)luaL_checknumber(L, 2);
+    const float y = (float)luaL_checknumber(L, 3);
+    const float z = (float)luaL_checknumber(L, 4);
+    CObject *object = CObject::Create(model, false);
+    if (!object) {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
+    object->SetPosition(x, y, z);
+    object->SetOrientation(0.0f, 0.0f, 0.0f);
+    object->UpdateRwMatrix();
+    object->UpdateRwFrame();
+    CWorld::Add(object);
+    lua_pushinteger(L, (lua_Integer)MoonHandleFor(object));
+    return 1;
+}
+
+int lua_deleteObject(lua_State *L)
+{
+    const uint32_t handle = MoonHandleArg(L, 1);
+    CObject *object = (CObject *)MoonHandlePtr(handle);
+    if (object) {
+        CWorld::Remove(object);
+        CWorld::RemoveReferencesToDeletedObject(object);
+        delete object;
+        MoonReleaseHandle(object);
+    }
+    return 0;
+}
+
+int lua_getObjectCoordinates(lua_State *L)
+{
+    CObject *object = MoonObjectArg(L, 1);
+    if (!object)
+        return 0;
+    const CVector position = object->GetPosition();
+    lua_pushnumber(L, position.x);
+    lua_pushnumber(L, position.y);
+    lua_pushnumber(L, position.z);
+    return 3;
+}
+
+int lua_setObjectCoordinates(lua_State *L)
+{
+    CObject *object = MoonObjectArg(L, 1);
+    if (object)
+        object->SetPosition((float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3),
+                            (float)luaL_checknumber(L, 4));
+    return 0;
+}
+
+int lua_getObjectModel(lua_State *L)
+{
+    CObject *object = MoonObjectArg(L, 1);
+    lua_pushinteger(L, object ? object->m_nModelIndex : 0);
+    return 1;
+}
+
+int lua_getObjectHealth(lua_State *L)
+{
+    CObject *object = MoonObjectArg(L, 1);
+    lua_pushnumber(L, object ? object->m_fHealth : 0.0f);
+    return 1;
+}
+
+int lua_setObjectHealth(lua_State *L)
+{
+    CObject *object = MoonObjectArg(L, 1);
+    if (object)
+        object->m_fHealth = (float)luaL_checknumber(L, 2);
+    return 0;
+}
+
+int lua_setObjectRotation(lua_State *L)
+{
+    CObject *object = MoonObjectArg(L, 1);
+    if (object)
+        object->SetHeading((float)luaL_checknumber(L, 2));
+    return 0;
+}
+
+int lua_getObjectRotation(lua_State *L)
+{
+    CObject *object = MoonObjectArg(L, 1);
+    lua_pushnumber(L, object ? object->GetHeading() : 0.0f);
+    return 1;
+}
+
+int lua_setObjectVisible(lua_State *L)
+{
+    CObject *object = MoonObjectArg(L, 1);
+    if (object)
+        object->m_nFlags.bIsVisible = lua_toboolean(L, 2) != 0;
+    return 0;
+}
+
+int lua_setObjectCollision(lua_State *L)
+{
+    CObject *object = MoonObjectArg(L, 1);
+    if (object)
+        object->SetUsesCollision(lua_toboolean(L, 2) != 0);
+    return 0;
+}
+
+int lua_setCharModel(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    if (MoonValidPed(ped))
+        ped->SetModelIndex(luaL_checkint(L, 2));
+    return 0;
+}
+
+int lua_getVehicleType(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    lua_pushinteger(L, vehicle ? vehicle->GetVehicleType() : VEHICLE_TYPE_NONE);
+    return 1;
+}
+
+int lua_isCharInAnyTrain(lua_State *L)
+{
+    lua_pushboolean(L, MoonCharInVehicleType(MoonPedArg(L, 1), VEHICLE_TYPE_TRAIN, -1));
+    return 1;
+}
+
 int lua_getGameGlobal(lua_State *L)
 {
     const int index = luaL_checkint(L, 1);
@@ -3676,6 +3954,28 @@ void MoonRegisterApi(lua_State *L, MoonScript *script)
     lua_register(L, "vector3", lua_vector3);
     lua_register(L, "vector2", lua_vector2);
     lua_register(L, "worldToScreen", lua_worldToScreen);
+    lua_register(L, "getModelType", lua_getModelType);
+    lua_register(L, "getModelRwType", lua_getModelRwType);
+    lua_register(L, "loadDff", lua_loadDff);
+    lua_register(L, "loadTxd", lua_loadTxd);
+    lua_register(L, "setModelTxd", lua_setModelTxd);
+    lua_register(L, "loadTxdForModel", lua_loadTxdForModel);
+    lua_register(L, "loadIfp", lua_loadIfp);
+    lua_register(L, "playIfpAnimation", lua_playIfpAnimation);
+    lua_register(L, "createObject", lua_createObject);
+    lua_register(L, "deleteObject", lua_deleteObject);
+    lua_register(L, "getObjectCoordinates", lua_getObjectCoordinates);
+    lua_register(L, "setObjectCoordinates", lua_setObjectCoordinates);
+    lua_register(L, "getObjectModel", lua_getObjectModel);
+    lua_register(L, "getObjectHealth", lua_getObjectHealth);
+    lua_register(L, "setObjectHealth", lua_setObjectHealth);
+    lua_register(L, "getObjectRotation", lua_getObjectRotation);
+    lua_register(L, "setObjectRotation", lua_setObjectRotation);
+    lua_register(L, "setObjectVisible", lua_setObjectVisible);
+    lua_register(L, "setObjectCollision", lua_setObjectCollision);
+    lua_register(L, "setCharModel", lua_setCharModel);
+    lua_register(L, "getVehicleType", lua_getVehicleType);
+    lua_register(L, "isCharInAnyTrain", lua_isCharInAnyTrain);
     lua_register(L, "getGameGlobal", lua_getGameGlobal);
     lua_register(L, "setGameGlobal", lua_setGameGlobal);
     lua_register(L, "getGameGlobalFloat", lua_getGameGlobalFloat);

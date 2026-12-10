@@ -6,6 +6,7 @@
 * [Time & clocks](time-and-clocks.md)
 * [Audio](audio.md)
 * [Player](player.md)
+* [Custom assets](custom-assets.md)
 * [Peds](peds.md)
 * [Vehicles](vehicles.md)
 * [Entities & pools](entities-and-pools.md)

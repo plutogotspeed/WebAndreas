@@ -13,6 +13,7 @@
 | [`setCarCoordinates`](#setcarcoordinates) | `setCarCoordinates(car, x, y, z)` |  |
 | [`storeCarCharIsIn`](#storecarcharisin) | `storeCarCharIsIn(ped)` | vehicle |
 | [`getCarModel`](#getcarmodel) | `getCarModel(car)` | int |
+| [`getVehicleType`](#getvehicletype) | `getVehicleType(car)` | int |
 | [`getCarPointer`](#getcarpointer) | `getCarPointer(car)` | ptr |
 | [`getCarPointerHandle`](#getcarpointerhandle) | `getCarPointerHandle(ptr)` | vehicle |
 | [`getCarHealth`](#getcarhealth) | `getCarHealth(car)` | float |
@@ -173,6 +174,19 @@ Vehicle model id.
 
 ```lua
 print(getCarModel(car))
+```
+
+## `getVehicleType`
+
+```lua
+getVehicleType(car)
+```
+**Returns:** int
+
+Vehicle type: 0 car, 3 heli, 4 plane, 5 boat, 8 bike, 9 BMX, 10 trailer.
+
+```lua
+print(getVehicleType(car))
 ```
 
 ## `getCarPointer`
