@@ -108,7 +108,8 @@ endfunction()
 gtasa_quote_folders(${GAME_SOURCES} ${RW_SOURCES})
 
 # the game's C++ is char-unsigned (build.py's /J) and gets the precompiled header's text forced in, as cl's /FI
-set(GAME_CXX_OPTIONS -funsigned-char -include "${ROOT}/src/Game/precompiled.h")
+set(GAME_CXX_OPTIONS -funsigned-char -include "${ROOT}/src/Game/precompiled.h"
+    -include "${CMAKE_CURRENT_SOURCE_DIR}/hud_aspect_fix.h")
 foreach(source ${GAME_SOURCES})
   if(source MATCHES "/src/Game/")
     if(source MATCHES "\\.cpp$")

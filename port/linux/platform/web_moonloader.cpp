@@ -72,6 +72,10 @@ extern "C" int PortWindowCanvasHeight();
 extern "C" void MoonImGuiRegister(lua_State *L);
 void MoonMapGeneratedAddresses();
 
+// HUD/UI aspect correction toggle (hud_aspect_fix.h redefines HUD_MULT_X). On by default: widescreen canvases otherwise
+// stretch every HUD sprite/text and the radar by the window aspect. Opcode 0x7F02 toggles it.
+bool gWaHudAspectFix = true;
+
 namespace {
 
 const int MAX_MOON_SCRIPTS = 24;
@@ -2608,6 +2612,22 @@ void MoonOpcodePutFloat(UInt8 *buffer, int &position, float value)
 int lua_runOpcode(lua_State *L)
 {
     const int opcode = luaL_checkint(L, 1);
+    // Port opcode 0x7F02: toggle the HUD/UI aspect fix (hud_aspect_fix.h + the front end's StretchX wrapper).
+    if (opcode == 0x7F02) {
+        int enabled = 1;
+        if (lua_istable(L, 2)) {
+            lua_rawgeti(L, 2, 1);
+            if (lua_istable(L, -1)) {
+                lua_rawgeti(L, -1, 2);
+                enabled = (int)lua_tointeger(L, -1);
+                lua_pop(L, 1);
+            }
+            lua_pop(L, 1);
+        }
+        gWaHudAspectFix = enabled != 0;
+        lua_pushboolean(L, 1);
+        return 1;
+    }
     // Port opcode 0x7F01: set the game's widescreen option (camera aspect/FOV) and clear the cinematic bars.
     // This is the opcode the Widescreen Fix sample uses; real SCM opcodes keep their 0..2638 range.
     if (opcode == 0x7F01) {
