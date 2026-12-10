@@ -1,4 +1,4 @@
-// Lua bindings for the ImGui overlay. MoonLoader's ImGui support is usually a separate library; these are direct
+﻿// Lua bindings for the ImGui overlay. MoonLoader's ImGui support is usually a separate library; these are direct
 // imgui.Begin/Text/Button-style functions plus imgui.OnDraw(callback). The callbacks run during the game's ImGui frame,
 // so they must not call wait().
 extern "C" {
@@ -6,6 +6,7 @@ extern "C" {
 #include "lauxlib.h"
 }
 
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -309,6 +310,15 @@ ImU32 MoonArgb(lua_State *L, int index)
     return IM_COL32((argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF, (argb >> 24) & 0xFF);
 }
 
+ImFont *MoonLuaFont(lua_State *L, int index)
+{
+    const int fontIndex = luaL_optint(L, index, 0);
+    ImVector<ImFont *> &fonts = ImGui::GetIO().Fonts->Fonts;
+    if (fontIndex > 0 && fontIndex < fonts.Size)
+        return fonts[fontIndex];
+    return NULL;
+}
+
 int lua_render_drawline(lua_State *L)
 {
     const float x1 = (float)luaL_checknumber(L, 1);
@@ -368,16 +378,17 @@ int lua_render_drawpolygon(lua_State *L)
 
 int lua_render_textlength(lua_State *L)
 {
-    luaL_checkstring(L, 2);
-    const ImVec2 size = ImGui::CalcTextSize(lua_tostring(L, 2));
+    const char *text = luaL_checkstring(L, 2);
+    ImFont *font = MoonLuaFont(L, 1);
+    const ImVec2 size = font ? font->CalcTextSizeA(font->LegacySize, FLT_MAX, 0.0f, text) : ImGui::CalcTextSize(text);
     lua_pushnumber(L, size.x);
     return 1;
 }
 
 int lua_render_textheight(lua_State *L)
 {
-    (void)L;
-    lua_pushnumber(L, ImGui::GetTextLineHeight());
+    ImFont *font = MoonLuaFont(L, 1);
+    lua_pushnumber(L, font ? font->LegacySize : ImGui::GetTextLineHeight());
     return 1;
 }
 
@@ -387,14 +398,30 @@ int lua_render_fonttext(lua_State *L)
     const float x = (float)luaL_checknumber(L, 3);
     const float y = (float)luaL_checknumber(L, 4);
     const ImU32 color = MoonArgb(L, 5);
+    ImFont *font = MoonLuaFont(L, 1);
+    if (font)
+        ImGui::PushFont(font);
     ImGui::GetForegroundDrawList()->AddText(ImVec2(x, y), color, text);
+    if (font)
+        ImGui::PopFont();
     return 0;
 }
 
 int lua_render_createfont(lua_State *L)
 {
-    (void)L;
-    lua_pushnumber(L, 1);
+    const char *path = luaL_optstring(L, 1, NULL);
+    const float size = (float)luaL_optnumber(L, 2, 16.0);
+    if (!path || !*path) {
+        lua_pushnumber(L, 1);
+        return 1;
+    }
+    ImFont *font = ImGui::GetIO().Fonts->AddFontFromFileTTF(path, size);
+    if (!font) {
+        lua_pushnumber(L, 0);
+        return 1;
+    }
+    ImGui::GetIO().Fonts->Build();
+    lua_pushnumber(L, ImGui::GetIO().Fonts->Fonts.Size - 1);
     return 1;
 }
 
@@ -465,12 +492,14 @@ extern "C" void MoonImGuiRegister(lua_State *L)
 
     lua_register(L, "renderDrawLine", lua_render_drawline);
     lua_register(L, "renderDrawBox", lua_render_drawbox);
+    lua_register(L, "renderDrawRect", lua_render_drawbox);
     lua_register(L, "renderDrawBoxWithBorder", lua_render_drawboxborder);
     lua_register(L, "renderDrawPolygon", lua_render_drawpolygon);
     lua_register(L, "renderGetFontDrawTextLength", lua_render_textlength);
     lua_register(L, "renderGetFontDrawHeight", lua_render_textheight);
     lua_register(L, "renderFontDrawText", lua_render_fonttext);
     lua_register(L, "renderCreateFont", lua_render_createfont);
+    lua_register(L, "renderLoadFont", lua_render_createfont);
     lua_register(L, "renderReleaseFont", lua_render_nop);
     lua_register(L, "renderSetRenderState", lua_render_nop);
     lua_register(L, "renderBegin", lua_render_nop);
@@ -547,3 +576,4 @@ extern "C" void MoonImGuiDrawScripts()
         }
     }
 }
+

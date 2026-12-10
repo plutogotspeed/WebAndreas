@@ -15,6 +15,9 @@
 | [`thisScript`](#thisscript) | `thisScript()` | handle |
 | [`addEventHandler`](#addeventhandler) | `addEventHandler(name, fn)` |  |
 | [`removeEventHandler`](#removeeventhandler) | `removeEventHandler(name, fn)` |  |
+| [`lua_thread.create`](#lua-thread-create) | `lua_thread.create(fn)` | id |
+| [`onScriptTerminate`](#onscriptterminate) | `addEventHandler("onScriptTerminate", fn)` |  |
+| [`onExitScript`](#onexitscript) | `addEventHandler("onExitScript", fn)` |  |
 | [`isGameWindowForeground`](#isgamewindowforeground) | `isGameWindowForeground()` | bool |
 | [`getMoonloaderVersion`](#getmoonloaderversion) | `getMoonloaderVersion()` | int |
 | [`getGameVersion`](#getgameversion) | `getGameVersion()` | int |
@@ -183,6 +186,43 @@ Removes a handler added with addEventHandler.
 
 ```lua
 removeEventHandler("onWindowMessage", fn)
+```
+
+## `lua_thread.create`
+
+```lua
+lua_thread.create(fn)
+```
+**Returns:** id
+
+Runs fn in a child coroutine sharing the script globals; wait() works inside it.
+
+```lua
+lua_thread.create(function() while true do wait(1000) end end)
+```
+
+## `onScriptTerminate`
+
+```lua
+addEventHandler("onScriptTerminate", fn)
+```
+
+Called when the script main function ends or errors. Do not wait in it.
+
+```lua
+addEventHandler("onScriptTerminate", function() print("bye") end)
+```
+
+## `onExitScript`
+
+```lua
+addEventHandler("onExitScript", fn)
+```
+
+Called alongside onScriptTerminate when the script stops.
+
+```lua
+addEventHandler("onExitScript", function() end)
 ```
 
 ## `isGameWindowForeground`

@@ -1086,7 +1086,14 @@ async function start()
     if (launchRes)
         workerQuery.set('res', launchRes);
     worker = new Worker('boot.js?build=' + encodeURIComponent(build) + '&' + workerQuery.toString());
-    worker.onmessage = (event) => report(event.data);
+    worker.onmessage = (event) => {
+        const data = event.data;
+        if (data && data.__moonAudio) {
+            handleMoonAudio(data.__moonAudio);
+            return;
+        }
+        report(data);
+    };
     worker.onerror = (event) => {
         const text = event.message || String(event);
         add('worker error: ' + text);
@@ -1111,6 +1118,105 @@ let audioContext = null;
 let audioMixer = null;
 let soundOn = false;
 let startingAudio = false;
+
+// Custom mod audio: an <audio> element per stream, optionally routed through a Web Audio panner.
+const moonSounds = new Map();
+function moonAudioContext()
+{
+    if (!audioContext)
+        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioContext.state === 'suspended')
+        audioContext.resume().catch(() => {});
+    return audioContext;
+}
+
+function moonSetPanner(entry, x, y, z)
+{
+    if (!entry.panner)
+        return;
+    const panner = entry.panner;
+    if (panner.positionX) {
+        panner.positionX.value = x;
+        panner.positionY.value = y;
+        panner.positionZ.value = z;
+    } else {
+        panner.setPosition(x, y, z);
+    }
+}
+
+function moonEnsurePanner(entry)
+{
+    if (entry.panner || entry.pannerFailed)
+        return;
+    try {
+        const context = moonAudioContext();
+        const source = context.createMediaElementSource(entry.audio);
+        const panner = context.createPanner();
+        panner.panningModel = 'HRTF';
+        panner.distanceModel = 'inverse';
+        panner.refDistance = 10;
+        panner.maxDistance = 1000;
+        panner.rolloffFactor = 1;
+        source.connect(panner).connect(context.destination);
+        entry.source = source;
+        entry.panner = panner;
+        if (entry.pos)
+            moonSetPanner(entry, entry.pos.x, entry.pos.y, entry.pos.z);
+    } catch (error) {
+        entry.pannerFailed = true;
+    }
+}
+
+function handleMoonAudio(message)
+{
+    const id = Number(message.id) || 0;
+    const cmd = Number(message.cmd) || 0;
+    if (cmd === 0) {
+        const audio = new Audio(message.url);
+        audio.loop = !!message.loop;
+        audio.volume = Math.max(0, Math.min(1, Number(message.volume) || 0));
+        audio.crossOrigin = 'anonymous';
+        audio.preload = 'auto';
+        const entry = {audio: audio, pos: null};
+        moonSounds.set(id, entry);
+        audio.play().catch((error) => add('audio: ' + (error && error.message ? error.message : error)));
+        return;
+    }
+    const entry = moonSounds.get(id);
+    if (cmd === 1) {
+        if (entry) {
+            try { entry.audio.pause(); } catch (error) {}
+            if (entry.source) {
+                try { entry.source.disconnect(); } catch (error) {}
+            }
+            if (entry.panner) {
+                try { entry.panner.disconnect(); } catch (error) {}
+            }
+            moonSounds.delete(id);
+        }
+        return;
+    }
+    if (!entry)
+        return;
+    if (cmd === 2) {
+        entry.audio.volume = Math.max(0, Math.min(1, Number(message.volume) || 0));
+    } else if (cmd === 3) {
+        entry.pos = {x: Number(message.x) || 0, y: Number(message.y) || 0, z: Number(message.z) || 0};
+        moonEnsurePanner(entry);
+        moonSetPanner(entry, entry.pos.x, entry.pos.y, entry.pos.z);
+    } else if (cmd === 4) {
+        const context = moonAudioContext();
+        const listener = context.listener;
+        const x = Number(message.x) || 0, y = Number(message.y) || 0, z = Number(message.z) || 0;
+        if (listener.positionX) {
+            listener.positionX.value = x;
+            listener.positionY.value = y;
+            listener.positionZ.value = z;
+        } else {
+            listener.setPosition(x, y, z);
+        }
+    }
+}
 
 // Move what the mixer has buffered into a pair of float channels. Returns the number of frames taken; the page's
 // ScriptProcessor sink uses it, and audio-worklet.js has the same loop on the audio thread.

@@ -4,12 +4,14 @@
 | --- | --- | --- |
 | [`renderDrawLine`](#renderdrawline) | `renderDrawLine(x1, y1, x2, y2, width, argb)` |  |
 | [`renderDrawBox`](#renderdrawbox) | `renderDrawBox(x, y, w, h, argb)` |  |
+| [`renderDrawRect`](#renderdrawrect) | `renderDrawRect(x, y, w, h, argb)` |  |
 | [`renderDrawBoxWithBorder`](#renderdrawboxwithborder) | `renderDrawBoxWithBorder(x, y, w, h, argb, border, borderArgb)` |  |
 | [`renderDrawPolygon`](#renderdrawpolygon) | `renderDrawPolygon(x, y, w, h, corners, rotation, argb)` |  |
 | [`renderGetFontDrawTextLength`](#rendergetfontdrawtextlength) | `renderGetFontDrawTextLength(font, text)` | float |
 | [`renderGetFontDrawHeight`](#rendergetfontdrawheight) | `renderGetFontDrawHeight(font)` | float |
 | [`renderFontDrawText`](#renderfontdrawtext) | `renderFontDrawText(font, text, x, y, argb)` |  |
-| [`renderCreateFont`](#rendercreatefont) | `renderCreateFont(...)` | int |
+| [`renderCreateFont`](#rendercreatefont) | `renderCreateFont(path, size)` | int |
+| [`renderLoadFont`](#renderloadfont) | `renderLoadFont(path, size)` | int |
 | [`renderReleaseFont`](#renderreleasefont) | `renderReleaseFont(font)` |  |
 | [`renderSetRenderState`](#rendersetrenderstate) | `renderSetRenderState(...)` |  |
 | [`renderBegin`](#renderbegin) | `renderBegin(...)` |  |
@@ -50,6 +52,18 @@ Filled rectangle.
 
 ```lua
 renderDrawBox(10, 10, 100, 40, 0x80000000)
+```
+
+## `renderDrawRect`
+
+```lua
+renderDrawRect(x, y, w, h, argb)
+```
+
+Alias of renderDrawBox.
+
+```lua
+renderDrawRect(10, 10, 100, 40, 0x80000000)
 ```
 
 ## `renderDrawBoxWithBorder`
@@ -117,14 +131,27 @@ renderFontDrawText(1, "hello", 10, 10, 0xFFFFFFFF)
 ## `renderCreateFont`
 
 ```lua
-renderCreateFont(...)
+renderCreateFont(path, size)
 ```
 **Returns:** int
 
-Returns the shared ImGui font id (1).
+Loads a TTF/OTF from the game file system and returns its ImGui font id. Call at script start.
 
 ```lua
-local font = renderCreateFont("Arial", 12)
+local font = renderCreateFont("moonloader/font.ttf", 24)
+```
+
+## `renderLoadFont`
+
+```lua
+renderLoadFont(path, size)
+```
+**Returns:** int
+
+Alias of renderCreateFont for custom fonts.
+
+```lua
+local font = renderLoadFont("moonloader/font.ttf", 24)
 ```
 
 ## `renderReleaseFont`

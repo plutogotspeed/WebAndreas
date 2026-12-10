@@ -40,8 +40,10 @@ extern "C" {
 #include "ModelInfo/VehicleModelInfo.h"
 #include "Objects/Object.h"
 #include "Renderer/weather.h"
+#include "Audio/AudioEngine.h"
 #include "FrontEnd/Frontend.h"
 #include "FrontEnd/Radar.h"
+#include "Renderer/Sprite.h"
 #include "Renderer/sprite2d.h"
 #include "RwStuff/handy.h"
 #include "Core/Clock.h"
@@ -84,6 +86,10 @@ struct MoonScript
     lua_State *thread;
     int threadRef;
     UInt32 resumeAt;
+    lua_State *childThreads[8];
+    int childRefs[8];
+    UInt32 childResumeAt[8];
+    bool childWaiting[8];
     int stage;
     bool started;
     bool waiting;
@@ -433,6 +439,35 @@ int lua_wait(lua_State *L)
         ms = 0;
     lua_pushinteger(L, ms);
     return lua_yield(L, 1);
+}
+
+int lua_thread_create(lua_State *L)
+{
+    MoonScript *script = MoonGetScript(L);
+    if (!script || !lua_isfunction(L, 1)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    int slot = -1;
+    for (int i = 0; i < 8; i++) {
+        if (!script->childThreads[i]) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_State *child = lua_newthread(L);
+    script->childThreads[slot] = child;
+    script->childRefs[slot] = luaL_ref(L, LUA_REGISTRYINDEX);
+    lua_pushvalue(L, 1);
+    lua_xmove(L, child, 1);
+    script->childResumeAt[slot] = 0;
+    script->childWaiting[slot] = false;
+    lua_pushinteger(L, slot + 1);
+    return 1;
 }
 
 void MoonAppendValue(lua_State *L, int index, char *out, size_t cap)
@@ -2670,6 +2705,301 @@ int lua_runOpcode(lua_State *L)
     return (int)(results ? strlen(results) : 0);
 }
 
+// Browser-side sound playback. The worker posts a small command to the page, where an Audio element (optionally routed
+// through a Web Audio panner) plays it. The game's own mixer is unaffected.
+EM_JS(void, gtasa_moon_audio, (int cmd, int id, const char *url, float volume, int loop, float x, float y, float z), {
+    try {
+        postMessage({__moonAudio: {cmd: cmd, id: id, url: url ? UTF8ToString(url) : '', volume: volume,
+                                   loop: loop, x: x, y: y, z: z}});
+    } catch (error) {}
+});
+
+int lua_playAudioStream(lua_State *L)
+{
+    const char *url = luaL_checkstring(L, 1);
+    const bool loop = lua_toboolean(L, 2) != 0;
+    const float volume = (float)luaL_optnumber(L, 3, 1.0);
+    static int nextId = 1;
+    const int id = nextId++;
+    gtasa_moon_audio(0, id, url, volume, loop ? 1 : 0, 0.0f, 0.0f, 0.0f);
+    lua_pushinteger(L, id);
+    return 1;
+}
+
+int lua_stopAudioStream(lua_State *L)
+{
+    gtasa_moon_audio(1, luaL_checkint(L, 1), NULL, 0.0f, 0, 0.0f, 0.0f, 0.0f);
+    return 0;
+}
+
+int lua_setAudioStreamVolume(lua_State *L)
+{
+    gtasa_moon_audio(2, luaL_checkint(L, 1), NULL, (float)luaL_checknumber(L, 2), 0, 0.0f, 0.0f, 0.0f);
+    return 0;
+}
+
+int lua_setAudioStreamPos(lua_State *L)
+{
+    gtasa_moon_audio(3, luaL_checkint(L, 1), NULL, 0.0f, 0,
+                     (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4));
+    return 0;
+}
+
+int lua_setAudioListenerPos(lua_State *L)
+{
+    gtasa_moon_audio(4, 0, NULL, 0.0f, 0,
+                     (float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3));
+    return 0;
+}
+
+int lua_playFrontendSound(lua_State *L)
+{
+    const int event = luaL_checkint(L, 1);
+    const float volume = (float)luaL_optnumber(L, 2, 0.0);
+    AudioEngine.ReportFrontendAudioEvent((tAudioEvent)event, volume, 1.0f);
+    return 0;
+}
+
+int lua_printBig(lua_State *L)
+{
+    const char *text = luaL_checkstring(L, 1);
+    const int style = luaL_optint(L, 3, 0);
+    static char buffer[512];
+    strncpy(buffer, text, sizeof(buffer) - 1);
+    buffer[sizeof(buffer) - 1] = 0;
+    CHud::SetBigMessage(buffer, (UInt16)(style < 0 ? 0 : style));
+    return 0;
+}
+
+// Synchronous HTTP from the worker (XMLHttpRequest is allowed to block there). CORS still applies, and this blocks the
+// game while the request is in flight; use it for small remote-config/telemetry calls, not per-frame traffic.
+EM_JS(int, gtasa_moon_http, (const char *url, const char *method, const char *body, char *out, int cap, int *status), {
+    try {
+        var xhr = new XMLHttpRequest();
+        xhr.open(UTF8ToString(method), UTF8ToString(url), false);
+        xhr.send(body ? UTF8ToString(body) : null);
+        var text = xhr.responseText || '';
+        if (lengthBytesUTF8(text) >= cap)
+            text = text.substring(0, Math.max(0, cap - 1));
+        stringToUTF8(text, out, cap);
+        HEAP32[status >> 2] = xhr.status;
+        return lengthBytesUTF8(text);
+    } catch (error) {
+        HEAP32[status >> 2] = 0;
+        return -1;
+    }
+});
+
+static char moonHttpBuffer[1024 * 1024];
+
+int lua_httpRequest(lua_State *L)
+{
+    const char *method = luaL_checkstring(L, 1);
+    const char *url = luaL_checkstring(L, 2);
+    const char *body = lua_isstring(L, 3) ? lua_tostring(L, 3) : NULL;
+    int status = 0;
+    const int length = gtasa_moon_http(url, method, body, moonHttpBuffer, sizeof(moonHttpBuffer), &status);
+    if (length < 0 || status <= 0) {
+        lua_pushnil(L);
+        lua_pushinteger(L, status);
+        return 2;
+    }
+    lua_pushlstring(L, moonHttpBuffer, (size_t)length);
+    lua_pushinteger(L, status);
+    return 2;
+}
+
+int lua_httpGet(lua_State *L)
+{
+    lua_settop(L, 1);
+    lua_pushstring(L, "GET");
+    lua_insert(L, 1);
+    return lua_httpRequest(L);
+}
+
+int lua_httpPost(lua_State *L)
+{
+    lua_settop(L, 2);
+    lua_pushstring(L, "POST");
+    lua_insert(L, 1);
+    return lua_httpRequest(L);
+}
+
+EM_JS(int, gtasa_moon_ws_connect, (const char *url), {
+    try {
+        var list = Module['moonSockets'] || (Module['moonSockets'] = []);
+        var entry = {ws: new WebSocket(UTF8ToString(url)), messages: [], state: 0, error: false};
+        entry.ws.onopen = function() { entry.state = 1; };
+        entry.ws.onclose = function() { entry.state = 2; };
+        entry.ws.onerror = function() { entry.error = true; };
+        entry.ws.onmessage = function(event) {
+            if (typeof event.data === 'string')
+                entry.messages.push(event.data);
+            else
+                entry.messages.push('[binary ' + event.data.byteLength + ' bytes]');
+        };
+        list.push(entry);
+        return list.length - 1;
+    } catch (error) {
+        return -1;
+    }
+});
+
+EM_JS(int, gtasa_moon_ws_send, (int id, const char *text), {
+    var list = Module['moonSockets'] || [];
+    var entry = list[id];
+    if (!entry || entry.state !== 1)
+        return 0;
+    try {
+        entry.ws.send(UTF8ToString(text));
+        return 1;
+    } catch (error) {
+        return 0;
+    }
+});
+
+EM_JS(int, gtasa_moon_ws_receive, (int id, char *out, int cap), {
+    var list = Module['moonSockets'] || [];
+    var entry = list[id];
+    if (!entry || !entry.messages.length)
+        return -1;
+    var text = entry.messages.shift();
+    if (lengthBytesUTF8(text) >= cap)
+        text = text.substring(0, Math.max(0, cap - 1));
+    stringToUTF8(text, out, cap);
+    return lengthBytesUTF8(text);
+});
+
+EM_JS(int, gtasa_moon_ws_state, (int id), {
+    var list = Module['moonSockets'] || [];
+    var entry = list[id];
+    if (!entry)
+        return 0;
+    if (entry.error)
+        return 3;
+    return entry.state === 0 ? 1 : (entry.state === 1 ? 2 : 0);
+});
+
+EM_JS(void, gtasa_moon_ws_close, (int id), {
+    var list = Module['moonSockets'] || [];
+    var entry = list[id];
+    if (entry) {
+        try { entry.ws.close(); } catch (error) {}
+        entry.messages = [];
+    }
+});
+
+int lua_wsConnect(lua_State *L)
+{
+    lua_pushinteger(L, gtasa_moon_ws_connect(luaL_checkstring(L, 1)));
+    return 1;
+}
+
+int lua_wsSend(lua_State *L)
+{
+    lua_pushboolean(L, gtasa_moon_ws_send(luaL_checkint(L, 1), luaL_checkstring(L, 2)));
+    return 1;
+}
+
+int lua_wsReceive(lua_State *L)
+{
+    const int length = gtasa_moon_ws_receive(luaL_checkint(L, 1), moonHttpBuffer, sizeof(moonHttpBuffer));
+    if (length < 0) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushlstring(L, moonHttpBuffer, (size_t)length);
+    return 1;
+}
+
+int lua_wsState(lua_State *L)
+{
+    lua_pushinteger(L, gtasa_moon_ws_state(luaL_checkint(L, 1)));
+    return 1;
+}
+
+int lua_wsClose(lua_State *L)
+{
+    gtasa_moon_ws_close(luaL_checkint(L, 1));
+    return 0;
+}
+
+int lua_distanceBetweenCoords(lua_State *L)
+{
+    const float x1 = (float)luaL_checknumber(L, 1);
+    const float y1 = (float)luaL_checknumber(L, 2);
+    const float z1 = (float)luaL_checknumber(L, 3);
+    const float x2 = (float)luaL_checknumber(L, 4);
+    const float y2 = (float)luaL_checknumber(L, 5);
+    const float z2 = (float)luaL_checknumber(L, 6);
+    const float dx = x2 - x1, dy = y2 - y1, dz = z2 - z1;
+    lua_pushnumber(L, sqrtf(dx * dx + dy * dy + dz * dz));
+    return 1;
+}
+
+int lua_getHeadingFromCoords(lua_State *L)
+{
+    const float x1 = (float)luaL_checknumber(L, 1);
+    const float y1 = (float)luaL_checknumber(L, 2);
+    const float x2 = (float)luaL_checknumber(L, 3);
+    const float y2 = (float)luaL_checknumber(L, 4);
+    float heading = atan2f(x2 - x1, y2 - y1);
+    if (heading < 0.0f)
+        heading += 6.28318530717958647692f;
+    lua_pushnumber(L, heading);
+    return 1;
+}
+
+int lua_getCoordsFromHeading(lua_State *L)
+{
+    const float x = (float)luaL_checknumber(L, 1);
+    const float y = (float)luaL_checknumber(L, 2);
+    const float heading = (float)luaL_checknumber(L, 3);
+    const float distance = (float)luaL_checknumber(L, 4);
+    lua_pushnumber(L, x + sinf(heading) * distance);
+    lua_pushnumber(L, y + cosf(heading) * distance);
+    return 2;
+}
+
+int lua_vector3(lua_State *L)
+{
+    lua_newtable(L);
+    lua_pushnumber(L, luaL_checknumber(L, 1));
+    lua_setfield(L, -2, "x");
+    lua_pushnumber(L, luaL_optnumber(L, 2, 0.0));
+    lua_setfield(L, -2, "y");
+    lua_pushnumber(L, luaL_optnumber(L, 3, 0.0));
+    lua_setfield(L, -2, "z");
+    return 1;
+}
+
+int lua_vector2(lua_State *L)
+{
+    lua_newtable(L);
+    lua_pushnumber(L, luaL_checknumber(L, 1));
+    lua_setfield(L, -2, "x");
+    lua_pushnumber(L, luaL_checknumber(L, 2));
+    lua_setfield(L, -2, "y");
+    return 1;
+}
+
+int lua_worldToScreen(lua_State *L)
+{
+    RwV3d input;
+    input.x = (float)luaL_checknumber(L, 1);
+    input.y = (float)luaL_checknumber(L, 2);
+    input.z = (float)luaL_checknumber(L, 3);
+    RwV3d output;
+    float scaleX = 0.0f, scaleY = 0.0f;
+    const bool visible = CSprite::CalcScreenCoors(input, &output, &scaleX, &scaleY, true, true);
+    // CalcScreenCoors already returns pixels on the game's screen (0,0 top left); the player at the camera's look
+    // point comes out around the middle of the screen, not at the origin.
+    lua_pushnumber(L, output.x);
+    lua_pushnumber(L, output.y);
+    lua_pushboolean(L, visible);
+    return 3;
+}
+
 int lua_getGameGlobal(lua_State *L)
 {
     const int index = luaL_checkint(L, 1);
@@ -3324,6 +3654,28 @@ void MoonRegisterApi(lua_State *L, MoonScript *script)
     lua_register(L, "readFile", lua_readFile);
     lua_register(L, "writeFile", lua_writeFile);
     lua_register(L, "runOpcode", lua_runOpcode);
+    lua_register(L, "playAudioStream", lua_playAudioStream);
+    lua_register(L, "stopAudioStream", lua_stopAudioStream);
+    lua_register(L, "setAudioStreamVolume", lua_setAudioStreamVolume);
+    lua_register(L, "setAudioStreamPos", lua_setAudioStreamPos);
+    lua_register(L, "setAudioListenerPos", lua_setAudioListenerPos);
+    lua_register(L, "playFrontendSound", lua_playFrontendSound);
+    lua_register(L, "printBig", lua_printBig);
+    lua_register(L, "httpRequest", lua_httpRequest);
+    lua_register(L, "httpGet", lua_httpGet);
+    lua_register(L, "httpPost", lua_httpPost);
+    lua_register(L, "wsConnect", lua_wsConnect);
+    lua_register(L, "wsSend", lua_wsSend);
+    lua_register(L, "wsReceive", lua_wsReceive);
+    lua_register(L, "wsState", lua_wsState);
+    lua_register(L, "wsClose", lua_wsClose);
+    lua_register(L, "distanceBetweenCoords", lua_distanceBetweenCoords);
+    lua_register(L, "getDistanceBetweenCoords", lua_distanceBetweenCoords);
+    lua_register(L, "getHeadingFromCoords", lua_getHeadingFromCoords);
+    lua_register(L, "getCoordsFromHeading", lua_getCoordsFromHeading);
+    lua_register(L, "vector3", lua_vector3);
+    lua_register(L, "vector2", lua_vector2);
+    lua_register(L, "worldToScreen", lua_worldToScreen);
     lua_register(L, "getGameGlobal", lua_getGameGlobal);
     lua_register(L, "setGameGlobal", lua_setGameGlobal);
     lua_register(L, "getGameGlobalFloat", lua_getGameGlobalFloat);
@@ -3348,6 +3700,11 @@ void MoonRegisterApi(lua_State *L, MoonScript *script)
     lua_register(L, "getGameVersion", lua_getGameVersion);
     lua_register(L, "addEventHandler", lua_addEventHandler);
     lua_register(L, "removeEventHandler", lua_removeEventHandler);
+    static const luaL_Reg moon_thread_lib[] = {
+        {"create", lua_thread_create},
+        {NULL, NULL},
+    };
+    luaL_register(L, "lua_thread", moon_thread_lib);
     luaL_register(L, "memory", moon_memory_lib);
     luaL_register(L, "bit", moonBitLibrary);
     MoonSetPackageLoaded(L, "bit", "bit");
@@ -3413,6 +3770,29 @@ void MoonLoadScripts()
     }
 }
 
+void MoonDispatchScriptEvent(MoonScript &script, const char *name)
+{
+    lua_State *L = script.L;
+    if (!L)
+        return;
+    MoonPushEvents(L, false);
+    if (!lua_istable(L, -1)) {
+        lua_pop(L, 1);
+        return;
+    }
+    lua_getfield(L, -1, name);
+    if (lua_isfunction(L, -1)) {
+        if (lua_pcall(L, 0, 0, 0) != 0) {
+            const char *error = lua_tostring(L, -1);
+            fprintf(stderr, "moon: %s %s error: %s\n", script.file, name, error ? error : "unknown");
+            lua_pop(L, 1);
+        }
+    } else {
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+}
+
 void MoonResume(MoonScript &script, UInt32 now)
 {
     for (int guard = 0; guard < 8; guard++) {
@@ -3439,6 +3819,8 @@ void MoonResume(MoonScript &script, UInt32 now)
             const char *error = lua_tostring(script.thread, -1);
             fprintf(stderr, "moon: %s error: %s\n", script.file, error ? error : "unknown");
             lua_settop(script.thread, 0);
+            MoonDispatchScriptEvent(script, "onScriptTerminate");
+            MoonDispatchScriptEvent(script, "onExitScript");
             script.failed = true;
             return;
         }
@@ -3448,16 +3830,61 @@ void MoonResume(MoonScript &script, UInt32 now)
             lua_getglobal(script.thread, "main");
             if (!lua_isfunction(script.thread, -1)) {
                 lua_pop(script.thread, 1);
+                MoonDispatchScriptEvent(script, "onScriptTerminate");
+                MoonDispatchScriptEvent(script, "onExitScript");
                 script.finished = true;
                 return;
             }
             continue;
         }
+        MoonDispatchScriptEvent(script, "onScriptTerminate");
+        MoonDispatchScriptEvent(script, "onExitScript");
         script.finished = true;
         return;
     }
     fprintf(stderr, "moon: %s did not yield or return; stopped\n", script.file);
     script.failed = true;
+}
+
+void MoonResumeChild(MoonScript &script, int slot, UInt32 now)
+{
+    lua_State *L = script.childThreads[slot];
+    if (!L)
+        return;
+    lua_sethook(L, MoonInstructionHook, LUA_MASKCOUNT, 5000000);
+    const int status = lua_resume(L, 0);
+    if (status == LUA_YIELD) {
+        int ms = 0;
+        if (lua_gettop(L) > 0)
+            ms = (int)lua_tointeger(L, -1);
+        lua_settop(L, 0);
+        if (ms < 0)
+            ms = 0;
+        script.childResumeAt[slot] = now + (UInt32)ms;
+        script.childWaiting[slot] = true;
+        return;
+    }
+    if (status != 0) {
+        const char *error = lua_tostring(L, -1);
+        fprintf(stderr, "moon: %s thread error: %s\n", script.file, error ? error : "unknown");
+        lua_settop(L, 0);
+    }
+    luaL_unref(script.L, LUA_REGISTRYINDEX, script.childRefs[slot]);
+    script.childThreads[slot] = NULL;
+    script.childRefs[slot] = 0;
+    script.childWaiting[slot] = false;
+}
+
+void MoonResumeChildren(MoonScript &script, UInt32 now)
+{
+    for (int slot = 0; slot < 8; slot++) {
+        if (!script.childThreads[slot])
+            continue;
+        if (script.childWaiting[slot] && (Int32)(now - script.childResumeAt[slot]) < 0)
+            continue;
+        script.childWaiting[slot] = false;
+        MoonResumeChild(script, slot, now);
+    }
 }
 
 }  // namespace
@@ -3511,17 +3938,19 @@ void PortMoonLoaderUpdate()
     const UInt32 now = CTimer::GetTimeInMilliseconds();
     for (int i = 0; i < moonScriptCount; i++) {
         MoonScript &script = moonScripts[i];
-        if (!script.L || script.failed || script.finished || script.running)
+        if (!script.L || script.failed || script.running)
             continue;
-        if (script.waiting && (Int32)(now - script.resumeAt) < 0)
-            continue;
-        script.waiting = false;
-        if (!script.started) {
-            script.started = true;
-            fprintf(stderr, "moon: %s running\n", script.file);
+        if (!script.finished && (!script.waiting || (Int32)(now - script.resumeAt) >= 0)) {
+            script.waiting = false;
+            if (!script.started) {
+                script.started = true;
+                fprintf(stderr, "moon: %s running\n", script.file);
+            }
+            MoonSetPlayerGlobals(script.L);
+            MoonResume(script, now);
         }
-        MoonSetPlayerGlobals(script.L);
-        MoonResume(script, now);
+        // A script whose main() returned can still own lua_thread children; keep resuming them.
+        MoonResumeChildren(script, now);
     }
 
     memcpy(moonKeyPrev, moonKeyNow, sizeof(moonKeyPrev));

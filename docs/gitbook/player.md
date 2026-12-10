@@ -3,6 +3,7 @@
 | Function | Signature | Returns |
 | --- | --- | --- |
 | [`printStringNow`](#printstringnow) | `printStringNow(text, time)` |  |
+| [`printBig`](#printbig) | `printBig(text, time, style)` |  |
 | [`printHelpString`](#printhelpstring) | `printHelpString(text)` |  |
 | [`getPlayerChar`](#getplayerchar) | `getPlayerChar()` | ped |
 | [`getPlayerMoney`](#getplayermoney) | `getPlayerMoney()` | int |
@@ -26,6 +27,18 @@ Shows a short on-screen message.
 
 ```lua
 printStringNow("Hello", 2000)
+```
+
+## `printBig`
+
+```lua
+printBig(text, time, style)
+```
+
+Shows a native big message.
+
+```lua
+printBig("WASTED", 2000, 0)
 ```
 
 ## `printHelpString`
