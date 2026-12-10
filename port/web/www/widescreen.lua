@@ -1,25 +1,36 @@
 -- WebAndreas Widescreen Fix.
--- Sets the game's widescreen option through port opcode 0x7F01 and removes the
--- cinematic letterbox with the real SCM opcode 0x02A3. The 3D camera then uses
--- the 16:9 aspect/FOV on a widescreen canvas instead of the 4:3 default.
+-- Enables the game's widescreen option through port opcode 0x7F01: the 3D camera
+-- then uses the 16:9 aspect/FOV instead of the default 4:3, and the cinematic
+-- wide-screen flag is cleared. Opcode 0x02A3 (SET_CINEMA_CAMERA 0) also drops
+-- any forced cinema camera so gameplay control stays with the player.
+-- The canvas aspect is re-checked so resizing the browser window re-applies it.
 script_name('Widescreen Fix')
 script_author('WebAndreas')
 script_version('1.0')
 script_description('Widescreen aspect/FOV fix through opcodes')
 
-local function apply()
+local wide = nil
+
+local function apply(force)
     local width, height = getScreenResolution()
     if not width or width <= 0 or not height or height <= 0 then
         return
     end
-    local widescreen = (width / height) >= 1.5
-    runOpcode(0x7F01, {{"i", widescreen and 1 or 0}}, "")
+    local enabled = (width / height) >= 1.5
+    if not force and enabled == wide then
+        return
+    end
+    wide = enabled
+    runOpcode(0x7F01, {{"i", enabled and 1 or 0}}, "")
     runOpcode(0x02A3, {{"i", 0}}, "")
-    print(string.format('widescreen fix: %dx%d, wide=%s', width, height, tostring(widescreen)))
+    print(string.format('widescreen fix: %dx%d, wide=%s', width, height, tostring(enabled)))
 end
 
 function main()
     wait(500)
-    apply()
-    wait(-1)
+    apply(true)
+    while true do
+        wait(2000)
+        apply(false)
+    end
 end
