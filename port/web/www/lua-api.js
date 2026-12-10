@@ -265,6 +265,8 @@ window.LUA_API = [
 ['runOpcode','runOpcode(opcode, args, resultTypes)','...','Calls an SCM opcode through the game VM. args is a table of {type, value}; types: i, f, b, ped, car, obj, g, l. resultTypes is a string of i, f, b, ped, car, obj. Example: GET_CHAR_COORDINATES (0x00A0).','local x, y, z = runOpcode(0x00A0, {{"ped", playerPed}}, "fff")',1],
 ['Port opcode 0x7F01','runOpcode(0x7F01, {{"i", enabled}}, "")','','Port opcode: sets the game widescreen option and clears cinematic bars. Used by widescreen.lua.','runOpcode(0x7F01, {{"i", 1}}, "")',1],
 ['Port opcode 0x7F02','runOpcode(0x7F02, {{"i", enabled}}, "")','','Port opcode: toggles the HUD/UI aspect fix (height-based HUD, radar, text and menu scaling). On by default in this build; widescreen.lua enables it only on wide canvases.','runOpcode(0x7F02, {{"i", 1}}, "")',1],
+['CLEO 0A8C write_memory','runOpcode(0x0A8C, {{"i", address}, {"i", size}, {"i", value}, {"i", virtualProtect}}, "")','bool','CLEO write_memory: writes 1, 2, 4 or 8 bytes at a real PC address. virtualProtect is accepted and ignored. Native CLEO scripts use the same opcode.','runOpcode(0x0A8C, {{"i", 0xBA6793}, {"i", 1}, {"i", 1}, {"i", 1}}, "")',1],
+['CLEO 0A8D read_memory','runOpcode(0x0A8D, {{"i", address}, {"i", size}, {"i", virtualProtect}}, "i")','int','CLEO read_memory: reads 1, 2, 4 or 8 bytes from a real PC address. Native CLEO scripts use the same opcode.','local value = runOpcode(0x0A8D, {{"i", 0xBA6793}, {"i", 1}, {"i", 1}}, "i")',1],
 ]},
 {c:'Rendering helpers', f:[
 ['renderDrawLine','renderDrawLine(x1, y1, x2, y2, width, argb)','','Draws a line with ImGui.','renderDrawLine(10, 10, 100, 100, 2, 0xFFFF0000)'],

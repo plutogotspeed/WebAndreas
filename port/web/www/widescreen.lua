@@ -1,17 +1,19 @@
 -- WebAndreas Widescreen Fix.
--- Enables the game's widescreen option through port opcode 0x7F01: the 3D camera
--- then uses the 16:9 aspect/FOV instead of the default 4:3, and the cinematic
--- wide-screen flag is cleared. Port opcode 0x7F02 switches the HUD/UI aspect
--- fix on for wide canvases, so the radar, bars, text and menus use the same
--- height-based scale instead of being stretched across the wider screen.
--- Opcode 0x02A3 (SET_CINEMA_CAMERA 0) also drops any forced cinema camera.
--- The canvas aspect is re-checked so resizing the browser window re-applies it.
+-- The 3D camera part uses the native PC addresses: the menu's widescreen byte at 0xBA6793 and the camera's
+-- wide-screen flag at 0xB6F065, written through CLEO's real 0A8C write_memory opcode. A native CLEO script can use
+-- the same two 0A8C commands; older WebAndreas builds fall back to port opcode 0x7F01.
+-- Port opcode 0x7F02 enables the HUD/UI aspect fix (height-based radar, bars, text and menu-macro scaling), which has
+-- no native SCM opcode. The canvas aspect is re-checked so resizing the browser window re-applies it.
 script_name('Widescreen Fix')
 script_author('WebAndreas')
-script_version('1.1')
-script_description('Widescreen aspect/FOV fix through opcodes')
+script_version('1.2')
+script_description('Widescreen aspect/FOV fix through CLEO 0A8C')
 
 local wide = nil
+
+local function writeByte(address, value)
+    return runOpcode(0x0A8C, {{"i", address}, {"i", 1}, {"i", value}, {"i", 1}}, "")
+end
 
 local function apply(force)
     local width, height = getScreenResolution()
@@ -23,9 +25,17 @@ local function apply(force)
         return
     end
     wide = enabled
-    runOpcode(0x7F01, {{"i", enabled and 1 or 0}}, "")
-    runOpcode(0x7F02, {{"i", enabled and 1 or 0}}, "")
+
+    -- Native path: 0A8C write_memory. 0xBA6793 is FrontEndMenuManager.m_PrefsUseWideScreen; 0xB6F065 is
+    -- TheCamera.m_WideScreenOn. The second write clears the cinematic wide-screen flag.
+    local wrote = writeByte(0xBA6793, enabled and 1 or 0)
+    if wrote then
+        writeByte(0xB6F065, 0)
+    else
+        runOpcode(0x7F01, {{"i", enabled and 1 or 0}}, "")
+    end
     runOpcode(0x02A3, {{"i", 0}}, "")
+    runOpcode(0x7F02, {{"i", enabled and 1 or 0}}, "")
     print(string.format('widescreen fix: %dx%d, wide=%s', width, height, tostring(enabled)))
 end
 

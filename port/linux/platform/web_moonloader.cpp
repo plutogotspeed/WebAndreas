@@ -284,6 +284,13 @@ void MoonMapCommonAddresses()
 
     PortMoonLoaderMapAddress(0xBAACC0, &CHud::m_BigMessage, sizeof(CHud::m_BigMessage));
 
+    // The native widescreen bytes (PC 1.0): the menu preference and the camera's wide-screen flag. CLEO's 0A8C
+    // write_memory reaches them through the address table, so a Lua mod can use the same address path as a native CLEO
+    // script (the HUD scale fix remains a port-layer code change; the game has no HUD-scale variable).
+    PortMoonLoaderMapAddress(0xBA6793, &FrontEndMenuManager.m_PrefsUseWideScreen,
+                             sizeof(FrontEndMenuManager.m_PrefsUseWideScreen));
+    PortMoonLoaderMapAddress(0xB6F065, &TheCamera.m_WideScreenOn, sizeof(TheCamera.m_WideScreenOn));
+
     // The rest of gta-reversed's StaticRefs whose class/member exists as a public static here, in a separate
     // translation unit so its many headers do not complicate the Lua code.
     MoonMapGeneratedAddresses();
@@ -2604,6 +2611,24 @@ void MoonOpcodePutFloat(UInt8 *buffer, int &position, float value)
     MoonOpcodePut32(buffer, position, bits);
 }
 
+// Reads argument `index` from the runOpcode argument table: each entry is {type, value}. CLEO memory opcodes use plain
+// integer arguments (address, size, value, virtual protect), so they do not go through the SCM parameter encoder.
+bool MoonOpcodeNumberArg(lua_State *L, int tableIndex, int index, lua_Number *value)
+{
+    bool found = false;
+    lua_rawgeti(L, tableIndex, index);
+    if (lua_istable(L, -1)) {
+        lua_rawgeti(L, -1, 2);
+        if (lua_isnumber(L, -1)) {
+            *value = lua_tonumber(L, -1);
+            found = true;
+        }
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    return found;
+}
+
 // Low-level SCM opcode bridge. The caller supplies the argument types because the script VM has no signature table:
 //   runOpcode(0x00A0, {{"ped", playerPed}}, "fff")  -- GET_CHAR_COORDINATES: x, y, z
 // Types are i/f/b (numbers), ped/car/obj (Moon handles translated to script handles) and g/l (variable index).
@@ -2643,6 +2668,60 @@ int lua_runOpcode(lua_State *L)
         }
         FrontEndMenuManager.m_PrefsUseWideScreen = enabled != 0;
         TheCamera.SetWideScreenOff();
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    // CLEO memory opcodes. CLEO is not part of the game's VM, so implement the two native-compatible ones here:
+    //   0A8C: write_memory  address size value virtual_protect
+    //   0A8D: read_memory   address size virtual_protect
+    // Addresses go through the same real-PC-address table as memory.*; virtual_protect is accepted and ignored
+    // (wasm linear memory is writable).
+    if (opcode == 0x0A8C || opcode == 0x0A8D) {
+        lua_Number addressArg, sizeArg, valueArg;
+        if (!MoonOpcodeNumberArg(L, 2, 1, &addressArg) || !MoonOpcodeNumberArg(L, 2, 2, &sizeArg)) {
+            lua_pushnil(L);
+            return 1;
+        }
+        const uintptr_t address = (uintptr_t)(UInt64)(Int64)addressArg;
+        const size_t size = (size_t)(UInt64)(Int64)sizeArg;
+        if (size != 1 && size != 2 && size != 4 && size != 8) {
+            lua_pushnil(L);
+            return 1;
+        }
+        if (opcode == 0x0A8D) {
+            UInt8 *p = MoonResolveAddress(address, size);
+            if (!p) {
+                lua_pushnil(L);
+                return 1;
+            }
+            Int64 value = 0;
+            if (size == 1)
+                value = *(Int8 *)p;
+            else if (size == 2) {
+                Int16 v;
+                memcpy(&v, p, 2);
+                value = v;
+            } else if (size == 4) {
+                Int32 v;
+                memcpy(&v, p, 4);
+                value = v;
+            } else {
+                memcpy(&value, p, 8);
+            }
+            lua_pushnumber(L, (lua_Number)value);
+            return 1;
+        }
+        if (!MoonOpcodeNumberArg(L, 2, 3, &valueArg)) {
+            lua_pushnil(L);
+            return 1;
+        }
+        UInt8 *p = MoonResolveAddress(address, size);
+        if (!p) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+        UInt64 value = (UInt64)(Int64)valueArg;
+        memcpy(p, &value, size);
         lua_pushboolean(L, 1);
         return 1;
     }
