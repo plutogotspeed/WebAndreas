@@ -109,6 +109,7 @@ footer { color:#556; text-align:center; padding:30px; }
         '<code>ped</code>/<code>car</code>/<code>obj</code> Moon handles (translated to script handles), <code>g</code>/<code>l</code> script variable index. ' +
         'Result letters: <code>i</code> int, <code>f</code> float, <code>b</code> compare flag, <code>ped</code>/<code>car</code>/<code>obj</code> entity handles. ' +
         'Example: <code>local x,y,z = runOpcode(0x00A0, {{"ped", playerPed}}, "fff")</code> (GET_CHAR_COORDINATES). ' +
+        'Results keep the opcode\\'s native units: GET_CHAR_HEADING (0x0172) is degrees with <code>"f"</code>, GET_CHAR_HEALTH (0x0226) is an int with <code>"i"</code>. ' +
         'Not every command is safe outside a real script; stick to ordinary getters, setters and actions, and avoid GOTO/GOSUB/WAIT/mission control.';
     list.appendChild(opcode);
     render('');
