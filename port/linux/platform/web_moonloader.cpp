@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
 #include <time.h>
 #include <vector>
 
@@ -30,8 +31,15 @@ extern "C" {
 #include "platform.h"
 #include "skeleton/skeleton.h"
 #include "Control/Script.h"
+#include "Control/commands.h"
 #include "Control/carctrl.h"
 #include "Control/pathfind.h"
+#include "Core/Camera.h"
+#include "Core/Pools.h"
+#include "Core/Wanted.h"
+#include "ModelInfo/VehicleModelInfo.h"
+#include "Objects/Object.h"
+#include "Renderer/weather.h"
 #include "FrontEnd/Frontend.h"
 #include "FrontEnd/Radar.h"
 #include "Renderer/sprite2d.h"
@@ -42,8 +50,11 @@ extern "C" {
 #include "Core/World.h"
 #include "Core/player.h"
 #include "FrontEnd/hud.h"
+#include "Peds/CopPed.h"
 #include "Peds/Ped.h"
 #include "Peds/PlayerPed.h"
+#include "Objects/CutsceneObject.h"
+#include "Vehicles/Heli.h"
 #include "Renderer/Streaming.h"
 #include "Text/messages.h"
 #include "Vehicles/Vehicle.h"
@@ -178,6 +189,36 @@ void *MoonHandlePtr(uint32_t address)
     if (!handle.live)
         return NULL;
     return (UInt8 *)handle.ptr + (address - handle.base);
+}
+
+CPed *MoonPedArg(lua_State *L, int index)
+{
+    return (CPed *)MoonHandlePtr(MoonHandleArg(L, index));
+}
+
+CVehicle *MoonVehicleArg(lua_State *L, int index)
+{
+    return (CVehicle *)MoonHandlePtr(MoonHandleArg(L, index));
+}
+
+CObject *MoonObjectArg(lua_State *L, int index)
+{
+    return (CObject *)MoonHandlePtr(MoonHandleArg(L, index));
+}
+
+bool MoonValidPed(CPed *ped)
+{
+    return ped && CPools::ms_pPedPool && CPools::GetPedPool().IsValidPtr(ped);
+}
+
+bool MoonValidVehicle(CVehicle *vehicle)
+{
+    return vehicle && CPools::ms_pVehiclePool && CPools::GetVehiclePool().IsValidPtr(vehicle);
+}
+
+bool MoonValidObject(CObject *object)
+{
+    return object && CPools::ms_pObjectPool && CPools::GetObjectPool().IsValidPtr(object);
 }
 
 bool PortMoonLoaderMapAddress(uintptr_t original, void *wasm, size_t size)
@@ -1813,6 +1854,822 @@ int lua_findPath(lua_State *L)
     return 1;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Expanded MoonLoader surface: pools, peds, vehicles, world, camera, blips, files and the opcode bridge.
+// ---------------------------------------------------------------------------------------------------------------
+
+template <typename PoolType>
+int MoonPushPoolHandles(lua_State *L, PoolType &pool)
+{
+    lua_newtable(L);
+    int count = 0;
+    for (int i = 0; i < pool.GetSize(); i++) {
+        typename PoolType::ReturnType *entity = pool.GetSlot(i);
+        if (!entity)
+            continue;
+        lua_pushinteger(L, (lua_Integer)MoonHandleFor(entity));
+        lua_rawseti(L, -2, ++count);
+    }
+    return 1;
+}
+
+int lua_getAllPeds(lua_State *L) { return MoonPushPoolHandles(L, CPools::GetPedPool()); }
+int lua_getAllVehicles(lua_State *L) { return MoonPushPoolHandles(L, CPools::GetVehiclePool()); }
+int lua_getAllObjects(lua_State *L) { return MoonPushPoolHandles(L, CPools::GetObjectPool()); }
+int lua_getPedPoolSize(lua_State *L) { lua_pushinteger(L, CPools::GetPedPool().GetSize()); return 1; }
+int lua_getVehiclePoolSize(lua_State *L) { lua_pushinteger(L, CPools::GetVehiclePool().GetSize()); return 1; }
+int lua_getObjectPoolSize(lua_State *L) { lua_pushinteger(L, CPools::GetObjectPool().GetSize()); return 1; }
+
+int lua_isCharValid(lua_State *L) { lua_pushboolean(L, MoonValidPed(MoonPedArg(L, 1))); return 1; }
+int lua_isCarValid(lua_State *L) { lua_pushboolean(L, MoonValidVehicle(MoonVehicleArg(L, 1))); return 1; }
+int lua_isObjectValid(lua_State *L) { lua_pushboolean(L, MoonValidObject(MoonObjectArg(L, 1))); return 1; }
+
+int lua_getEntityType(lua_State *L)
+{
+    CEntity *entity = (CEntity *)MoonHandlePtr(MoonHandleArg(L, 1));
+    lua_pushinteger(L, entity ? entity->GetType() : ENTITY_TYPE_NOTHING);
+    return 1;
+}
+
+int lua_getCharArmour(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    lua_pushnumber(L, ped ? ped->m_nArmour : 0.0f);
+    return 1;
+}
+
+int lua_setCharArmour(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    const float armour = (float)luaL_checknumber(L, 2);
+    if (MoonValidPed(ped))
+        ped->m_nArmour = armour;
+    return 0;
+}
+
+int lua_getCharMaxHealth(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    lua_pushnumber(L, ped ? ped->m_nMaxHealth : 0.0f);
+    return 1;
+}
+
+int lua_setCharMaxHealth(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    const float health = (float)luaL_checknumber(L, 2);
+    if (MoonValidPed(ped))
+        ped->m_nMaxHealth = health;
+    return 0;
+}
+
+int lua_getCharWeapon(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    lua_pushinteger(L, ped ? (lua_Integer)ped->GetWeapon()->GetWeaponType() : 0);
+    return 1;
+}
+
+int lua_getCharAmmo(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    if (!ped) {
+        lua_pushinteger(L, 0);
+        lua_pushinteger(L, 0);
+        return 2;
+    }
+    lua_pushinteger(L, ped->GetWeapon()->GetWeaponAmmoTotal());
+    lua_pushinteger(L, ped->GetWeapon()->GetWeaponAmmoInClip());
+    return 2;
+}
+
+int lua_giveWeaponToChar(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    const int weapon = luaL_checkint(L, 2);
+    const int ammo = luaL_optint(L, 3, 9999);
+    if (!MoonValidPed(ped)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    const int slot = ped->GiveWeapon((eWeaponType)weapon, ammo, false);
+    lua_pushboolean(L, slot >= 0);
+    return 1;
+}
+
+int lua_setCurrentCharWeapon(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    const int weapon = luaL_checkint(L, 2);
+    if (MoonValidPed(ped))
+        ped->SetCurrentWeapon((eWeaponType)weapon);
+    return 0;
+}
+
+int lua_isCharDead(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    lua_pushboolean(L, ped ? !ped->IsAlive() : 0);
+    return 1;
+}
+
+int lua_getCharSpeed(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    lua_pushnumber(L, ped ? ped->GetMoveSpeed().Magnitude2D() : 0.0f);
+    return 1;
+}
+
+int lua_getCharVelocity(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    const CVector velocity = ped ? ped->GetMoveSpeed() : CVector();
+    lua_pushnumber(L, velocity.x);
+    lua_pushnumber(L, velocity.y);
+    lua_pushnumber(L, velocity.z);
+    return 3;
+}
+
+int lua_setCharVelocity(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    const float x = (float)luaL_checknumber(L, 2);
+    const float y = (float)luaL_checknumber(L, 3);
+    const float z = (float)luaL_checknumber(L, 4);
+    if (MoonValidPed(ped))
+        ped->SetMoveSpeed(CVector(x, y, z));
+    return 0;
+}
+
+int lua_getCharBonePosition(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    const int bone = luaL_optint(L, 2, 8);
+    if (!MoonValidPed(ped)) {
+        lua_pushnumber(L, 0);
+        lua_pushnumber(L, 0);
+        lua_pushnumber(L, 0);
+        return 3;
+    }
+    RwV3d position;
+    ped->GetBonePosition(position, (uint32)bone, false);
+    lua_pushnumber(L, position.x);
+    lua_pushnumber(L, position.y);
+    lua_pushnumber(L, position.z);
+    return 3;
+}
+
+int lua_setCharVisible(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    if (MoonValidPed(ped))
+        ped->m_nFlags.bIsVisible = lua_toboolean(L, 2) != 0;
+    return 0;
+}
+
+int lua_setCharCollision(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    if (MoonValidPed(ped))
+        ped->SetUsesCollision(lua_toboolean(L, 2) != 0);
+    return 0;
+}
+
+bool MoonCharInVehicleType(CPed *ped, int type1, int type2)
+{
+    if (!MoonValidPed(ped) || !ped->m_pMyVehicle)
+        return false;
+    const int type = ped->m_pMyVehicle->GetVehicleType();
+    return type == type1 || (type2 >= 0 && type == type2);
+}
+
+int lua_isCharInAnyBoat(lua_State *L) { lua_pushboolean(L, MoonCharInVehicleType(MoonPedArg(L, 1), VEHICLE_TYPE_BOAT, -1)); return 1; }
+int lua_isCharInAnyHeli(lua_State *L) { lua_pushboolean(L, MoonCharInVehicleType(MoonPedArg(L, 1), VEHICLE_TYPE_HELI, -1)); return 1; }
+int lua_isCharInAnyPlane(lua_State *L) { lua_pushboolean(L, MoonCharInVehicleType(MoonPedArg(L, 1), VEHICLE_TYPE_PLANE, VEHICLE_TYPE_FAKE_PLANE)); return 1; }
+int lua_isCharInAnyBike(lua_State *L) { lua_pushboolean(L, MoonCharInVehicleType(MoonPedArg(L, 1), VEHICLE_TYPE_BIKE, VEHICLE_TYPE_BMX)); return 1; }
+
+int lua_getCharCar(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    lua_pushinteger(L, (lua_Integer)MoonHandleFor(MoonValidPed(ped) ? ped->m_pMyVehicle : NULL));
+    return 1;
+}
+
+int lua_getCarHealth(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    lua_pushnumber(L, vehicle ? vehicle->m_nHealth : 0.0f);
+    return 1;
+}
+
+int lua_setCarHealth(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    const float health = (float)luaL_checknumber(L, 2);
+    if (MoonValidVehicle(vehicle))
+        vehicle->m_nHealth = health;
+    return 0;
+}
+
+int lua_fixCar(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    if (MoonValidVehicle(vehicle))
+        vehicle->Fix();
+    return 0;
+}
+
+int lua_explodeCar(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    if (MoonValidVehicle(vehicle))
+        vehicle->BlowUpCar(NULL, false);
+    return 0;
+}
+
+int lua_getCarSpeed(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    lua_pushnumber(L, vehicle ? vehicle->GetMoveSpeed().Magnitude2D() : 0.0f);
+    return 1;
+}
+
+int lua_getCarVelocity(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    const CVector velocity = vehicle ? vehicle->GetMoveSpeed() : CVector();
+    lua_pushnumber(L, velocity.x);
+    lua_pushnumber(L, velocity.y);
+    lua_pushnumber(L, velocity.z);
+    return 3;
+}
+
+int lua_setCarVelocity(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    const float x = (float)luaL_checknumber(L, 2);
+    const float y = (float)luaL_checknumber(L, 3);
+    const float z = (float)luaL_checknumber(L, 4);
+    if (MoonValidVehicle(vehicle))
+        vehicle->SetMoveSpeed(CVector(x, y, z));
+    return 0;
+}
+
+int lua_getCarHeading(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    lua_pushnumber(L, vehicle ? vehicle->GetHeading() : 0.0f);
+    return 1;
+}
+
+int lua_setCarHeading(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    const float heading = (float)luaL_checknumber(L, 2);
+    if (MoonValidVehicle(vehicle))
+        vehicle->SetHeading(heading);
+    return 0;
+}
+
+int lua_getCarColours(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    lua_pushinteger(L, vehicle ? vehicle->m_colour1 : 0);
+    lua_pushinteger(L, vehicle ? vehicle->m_colour2 : 0);
+    return 2;
+}
+
+int lua_setCarColours(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    const int colour1 = luaL_checkint(L, 2);
+    const int colour2 = luaL_optint(L, 3, colour1);
+    if (MoonValidVehicle(vehicle)) {
+        vehicle->m_colour1 = (uint8)colour1;
+        vehicle->m_colour2 = (uint8)colour2;
+    }
+    return 0;
+}
+
+int lua_isCarEngineOn(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    lua_pushboolean(L, vehicle ? vehicle->m_nVehicleFlags.bEngineOn : 0);
+    return 1;
+}
+
+int lua_setCarEngineOn(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    if (MoonValidVehicle(vehicle))
+        vehicle->SetEngineOn(lua_toboolean(L, 2) != 0);
+    return 0;
+}
+
+int lua_getCarOccupants(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    lua_newtable(L);
+    int count = 0;
+    if (!MoonValidVehicle(vehicle))
+        return 1;
+    if (vehicle->pDriver) {
+        lua_pushinteger(L, (lua_Integer)MoonHandleFor(vehicle->pDriver));
+        lua_rawseti(L, -2, ++count);
+    }
+    for (int i = 0; i < vehicle->m_nNumPassengers && i < MAX_PASSENGERS; i++) {
+        if (!vehicle->pPassengers[i])
+            continue;
+        lua_pushinteger(L, (lua_Integer)MoonHandleFor(vehicle->pPassengers[i]));
+        lua_rawseti(L, -2, ++count);
+    }
+    return 1;
+}
+
+int lua_getCarTrailer(lua_State *L)
+{
+    CVehicle *tractor = MoonVehicleArg(L, 1);
+    CVehicle *trailer = NULL;
+    if (MoonValidVehicle(tractor)) {
+        CVehiclePool &pool = CPools::GetVehiclePool();
+        for (int i = 0; i < pool.GetSize(); i++) {
+            CVehicle *vehicle = pool.GetSlot(i);
+            if (vehicle && vehicle->m_pTowingVehicle == tractor) {
+                trailer = vehicle;
+                break;
+            }
+        }
+    }
+    lua_pushinteger(L, (lua_Integer)MoonHandleFor(trailer));
+    return 1;
+}
+
+int lua_attachTrailerToCar(lua_State *L)
+{
+    CVehicle *tractor = MoonVehicleArg(L, 1);
+    CVehicle *trailer = MoonVehicleArg(L, 2);
+    if (!MoonValidVehicle(tractor) || !MoonValidVehicle(trailer)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    lua_pushboolean(L, trailer->SetTowLink(tractor, false));
+    return 1;
+}
+
+int lua_detachTrailerFromCar(lua_State *L)
+{
+    CVehicle *trailer = MoonVehicleArg(L, 1);
+    if (!MoonValidVehicle(trailer)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    lua_pushboolean(L, trailer->BreakTowLink());
+    return 1;
+}
+
+int lua_isCarUpsideDown(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    lua_pushboolean(L, vehicle ? vehicle->IsUpsideDown() : 0);
+    return 1;
+}
+
+int lua_isCarOnAllWheels(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    lua_pushboolean(L, vehicle ? vehicle->GetNumContactWheels() >= 4 : 0);
+    return 1;
+}
+
+int lua_setCarVisible(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    if (MoonValidVehicle(vehicle))
+        vehicle->m_nFlags.bIsVisible = lua_toboolean(L, 2) != 0;
+    return 0;
+}
+
+int lua_setCarCollision(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    if (MoonValidVehicle(vehicle))
+        vehicle->SetUsesCollision(lua_toboolean(L, 2) != 0);
+    return 0;
+}
+
+int lua_getPlayerHealth(lua_State *L)
+{
+    CPed *ped = FindPlayerPed();
+    lua_pushnumber(L, ped ? ped->m_nHealth : 0.0f);
+    return 1;
+}
+
+int lua_setPlayerHealth(lua_State *L)
+{
+    CPed *ped = FindPlayerPed();
+    if (ped)
+        ped->m_nHealth = (float)luaL_checknumber(L, 1);
+    return 0;
+}
+
+int lua_getPlayerArmour(lua_State *L)
+{
+    CPed *ped = FindPlayerPed();
+    lua_pushnumber(L, ped ? ped->m_nArmour : 0.0f);
+    return 1;
+}
+
+int lua_setPlayerArmour(lua_State *L)
+{
+    CPed *ped = FindPlayerPed();
+    if (ped)
+        ped->m_nArmour = (float)luaL_checknumber(L, 1);
+    return 0;
+}
+
+int lua_getPlayerModel(lua_State *L)
+{
+    CPed *ped = FindPlayerPed();
+    lua_pushinteger(L, ped ? ped->m_nModelIndex : 0);
+    return 1;
+}
+
+int lua_getPlayerWantedLevel(lua_State *L)
+{
+    CWanted *wanted = FindPlayerWanted();
+    lua_pushinteger(L, wanted ? (lua_Integer)wanted->GetWantedLevel() : 0);
+    return 1;
+}
+
+int lua_setPlayerWantedLevel(lua_State *L)
+{
+    CWanted *wanted = FindPlayerWanted();
+    if (wanted)
+        wanted->SetWantedLevel(luaL_checkint(L, 1));
+    return 0;
+}
+
+int lua_clearWantedLevel(lua_State *L)
+{
+    (void)L;
+    CWanted *wanted = FindPlayerWanted();
+    if (wanted) {
+        wanted->SetWantedLevel(0);
+        wanted->ResetPolicePursuit();
+    }
+    return 0;
+}
+
+int lua_getWeather(lua_State *L)
+{
+    lua_pushinteger(L, CWeather::NewWeatherType);
+    return 1;
+}
+
+int lua_setWeather(lua_State *L)
+{
+    CWeather::ForceWeatherNow((Int16)luaL_checkint(L, 1));
+    return 0;
+}
+
+int lua_forceWeather(lua_State *L)
+{
+    CWeather::ForceWeather((Int16)luaL_checkint(L, 1));
+    return 0;
+}
+
+int lua_releaseWeather(lua_State *L)
+{
+    (void)L;
+    CWeather::ReleaseWeather();
+    return 0;
+}
+
+int lua_getGameSpeed(lua_State *L)
+{
+    lua_pushnumber(L, CTimer::ms_fTimeScale);
+    return 1;
+}
+
+int lua_setGameSpeed(lua_State *L)
+{
+    float speed = (float)luaL_checknumber(L, 1);
+    if (speed < 0.1f)
+        speed = 0.1f;
+    if (speed > 10.0f)
+        speed = 10.0f;
+    CTimer::ms_fTimeScale = speed;
+    return 0;
+}
+
+int lua_getGroundZFor3dCoord(lua_State *L)
+{
+    const float x = (float)luaL_checknumber(L, 1);
+    const float y = (float)luaL_checknumber(L, 2);
+    const float z = (float)luaL_checknumber(L, 3);
+    bool found = false;
+    const float ground = CWorld::FindGroundZFor3DCoord(x, y, z, &found, NULL);
+    lua_pushnumber(L, ground);
+    lua_pushboolean(L, found);
+    return 2;
+}
+
+int lua_getCameraPosition(lua_State *L)
+{
+    const CVector position = TheCamera.GetPosition();
+    lua_pushnumber(L, position.x);
+    lua_pushnumber(L, position.y);
+    lua_pushnumber(L, position.z);
+    return 3;
+}
+
+int lua_getCameraFov(lua_State *L)
+{
+    lua_pushnumber(L, TheCamera.FindCamFOV());
+    return 1;
+}
+
+int lua_setCameraBehindPlayer(lua_State *L)
+{
+    (void)L;
+    TheCamera.Restore();
+    return 0;
+}
+
+int lua_restoreCameraJumpcut(lua_State *L)
+{
+    (void)L;
+    TheCamera.RestoreWithJumpCut();
+    return 0;
+}
+
+int lua_setCameraFade(lua_State *L)
+{
+    const float time = (float)luaL_checknumber(L, 1);
+    const bool fadeOut = lua_toboolean(L, 2) != 0;
+    TheCamera.Fade(time, fadeOut ? CCamera::FADE_OUT : CCamera::FADE_IN);
+    return 0;
+}
+
+int lua_shakeCamera(lua_State *L)
+{
+    const float power = (float)luaL_checknumber(L, 1);
+    const float x = (float)luaL_optnumber(L, 2, 0.0f);
+    const float y = (float)luaL_optnumber(L, 3, 0.0f);
+    const float z = (float)luaL_optnumber(L, 4, 0.0f);
+    TheCamera.CamShake(power, x, y, z);
+    return 0;
+}
+
+int lua_addBlipForCoord(lua_State *L)
+{
+    const float x = (float)luaL_checknumber(L, 1);
+    const float y = (float)luaL_checknumber(L, 2);
+    const float z = (float)luaL_optnumber(L, 3, 0.0f);
+    lua_pushinteger(L, CRadar::SetCoordBlip(BLIPTYPE_COORDS, CVector(x, y, z), 0, BLIPDISPLAY_BOTH, NULL));
+    return 1;
+}
+
+int lua_addBlipForChar(lua_State *L)
+{
+    CPed *ped = MoonPedArg(L, 1);
+    if (!MoonValidPed(ped)) {
+        lua_pushinteger(L, -1);
+        return 1;
+    }
+    lua_pushinteger(L, CRadar::SetEntityBlip(BLIPTYPE_CHAR, CPools::GetPedRef(ped), 0, BLIPDISPLAY_BOTH, NULL));
+    return 1;
+}
+
+int lua_addBlipForCar(lua_State *L)
+{
+    CVehicle *vehicle = MoonVehicleArg(L, 1);
+    if (!MoonValidVehicle(vehicle)) {
+        lua_pushinteger(L, -1);
+        return 1;
+    }
+    lua_pushinteger(L, CRadar::SetEntityBlip(BLIPTYPE_CAR, CPools::GetVehicleRef(vehicle), 0, BLIPDISPLAY_BOTH, NULL));
+    return 1;
+}
+
+int lua_addBlipForObject(lua_State *L)
+{
+    CObject *object = MoonObjectArg(L, 1);
+    if (!MoonValidObject(object)) {
+        lua_pushinteger(L, -1);
+        return 1;
+    }
+    lua_pushinteger(L, CRadar::SetEntityBlip(BLIPTYPE_OBJECT, CPools::GetObjectRef(object), 0, BLIPDISPLAY_BOTH, NULL));
+    return 1;
+}
+
+int lua_removeBlip(lua_State *L)
+{
+    CRadar::ClearBlip(luaL_checkint(L, 1));
+    return 0;
+}
+
+int lua_changeBlipColour(lua_State *L) { CRadar::ChangeBlipColour(luaL_checkint(L, 1), luaL_checkint(L, 2)); return 0; }
+int lua_changeBlipScale(lua_State *L) { CRadar::ChangeBlipScale(luaL_checkint(L, 1), luaL_checkint(L, 2)); return 0; }
+int lua_setBlipSprite(lua_State *L) { CRadar::SetBlipSprite(luaL_checkint(L, 1), luaL_checkint(L, 2)); return 0; }
+int lua_setBlipDisplay(lua_State *L) { CRadar::ChangeBlipDisplay(luaL_checkint(L, 1), (eBlipDisplay)luaL_checkint(L, 2)); return 0; }
+int lua_setCoordBlipAppearance(lua_State *L) { CRadar::SetCoordBlipAppearance(luaL_checkint(L, 1), (UInt8)luaL_checkint(L, 2)); return 0; }
+
+int lua_setBlipCoordinates(lua_State *L)
+{
+    const int index = CRadar::GetActualBlipArrayIndex(luaL_checkint(L, 1));
+    if (index < 0 || index >= NUM_RADAR_TRACES) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    CRadar::ms_RadarTrace[index].position =
+        CVector((float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4));
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int lua_fileExists(lua_State *L)
+{
+    const char *path = luaL_checkstring(L, 1);
+    FILE *file = fopen(path, "rb");
+    if (file)
+        fclose(file);
+    lua_pushboolean(L, file != NULL);
+    return 1;
+}
+
+int lua_readFile(lua_State *L)
+{
+    const char *path = luaL_checkstring(L, 1);
+    FILE *file = fopen(path, "rb");
+    if (!file) {
+        lua_pushnil(L);
+        return 1;
+    }
+    fseek(file, 0, SEEK_END);
+    long size = ftell(file);
+    fseek(file, 0, SEEK_SET);
+    if (size < 0 || size > 32 * 1024 * 1024) {
+        fclose(file);
+        lua_pushnil(L);
+        return 1;
+    }
+    std::string content;
+    content.resize((size_t)size);
+    if (size > 0 && fread(&content[0], 1, (size_t)size, file) != (size_t)size) {
+        fclose(file);
+        lua_pushnil(L);
+        return 1;
+    }
+    fclose(file);
+    lua_pushlstring(L, content.data(), content.size());
+    return 1;
+}
+
+int lua_writeFile(lua_State *L)
+{
+    const char *path = luaL_checkstring(L, 1);
+    size_t length = 0;
+    const char *data = luaL_checklstring(L, 2, &length);
+    FILE *file = fopen(path, "wb");
+    if (!file) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    const size_t written = length ? fwrite(data, 1, length, file) : 0;
+    fclose(file);
+    lua_pushboolean(L, written == length);
+    return 1;
+}
+
+void MoonOpcodePut8(UInt8 *buffer, int &position, int value) { buffer[position++] = (UInt8)value; }
+void MoonOpcodePut16(UInt8 *buffer, int &position, int value)
+{
+    buffer[position++] = (UInt8)(value & 0xFF);
+    buffer[position++] = (UInt8)((value >> 8) & 0xFF);
+}
+void MoonOpcodePut32(UInt8 *buffer, int &position, Int32 value)
+{
+    for (int i = 0; i < 4; i++)
+        buffer[position++] = (UInt8)((value >> (i * 8)) & 0xFF);
+}
+void MoonOpcodePutFloat(UInt8 *buffer, int &position, float value)
+{
+    Int32 bits;
+    memcpy(&bits, &value, 4);
+    MoonOpcodePut32(buffer, position, bits);
+}
+
+// Low-level SCM opcode bridge. The caller supplies the argument types because the script VM has no signature table:
+//   runOpcode(0x00A0, {{"ped", playerPed}}, "fff")  -- GET_CHAR_COORDINATES: x, y, z
+// Types are i/f/b (numbers), ped/car/obj (Moon handles translated to script handles) and g/l (variable index).
+// Result types are the same letters plus b for the compare flag. Not every opcode is safe outside a real script
+// (mission/control-flow commands); this is for ordinary getters, setters and actions.
+int lua_runOpcode(lua_State *L)
+{
+    const int opcode = luaL_checkint(L, 1);
+    if (opcode < 0 || opcode > 2638) {
+        lua_pushnil(L);
+        return 1;
+    }
+
+    UInt8 buffer[4096];
+    int position = 0;
+    MoonOpcodePut16(buffer, position, opcode);
+
+    int argumentCount = 0;
+    if (lua_istable(L, 2)) {
+        const int count = lua_objlen(L, 2);
+        for (int i = 1; i <= count && argumentCount < 24 && position + 16 < (int)sizeof(buffer); i++) {
+            lua_rawgeti(L, 2, i);
+            if (!lua_istable(L, -1)) {
+                lua_pop(L, 1);
+                continue;
+            }
+            lua_rawgeti(L, -1, 1);
+            lua_rawgeti(L, -2, 2);
+            const char *type = lua_tostring(L, -2);
+            if (!type) {
+                lua_pop(L, 3);
+                continue;
+            }
+            const char first = type[0];
+            if (first == 'i' || first == 'b') {
+                MoonOpcodePut8(buffer, position, ARGLIST_VALUE);
+                MoonOpcodePut32(buffer, position, (Int32)lua_tointeger(L, -1));
+            } else if (first == 'f') {
+                MoonOpcodePut8(buffer, position, ARGLIST_FLOAT);
+                MoonOpcodePutFloat(buffer, position, (float)lua_tonumber(L, -1));
+            } else if (first == 'g' || first == 'l') {
+                MoonOpcodePut8(buffer, position, first == 'g' ? ARGLIST_GLOBAL : ARGLIST_LOCAL);
+                MoonOpcodePut16(buffer, position, (int)lua_tointeger(L, -1));
+            } else if (first == 'p' || first == 'c' || first == 'o') {
+                const uint32_t handle = (uint32_t)(Int64)lua_tonumber(L, -1);
+                void *pointer = MoonHandlePtr(handle);
+                Int32 reference = -1;
+                if (first == 'p' && MoonValidPed((CPed *)pointer))
+                    reference = CPools::GetPedRef((CPed *)pointer);
+                else if (first == 'c' && MoonValidVehicle((CVehicle *)pointer))
+                    reference = CPools::GetVehicleRef((CVehicle *)pointer);
+                else if (first == 'o' && MoonValidObject((CObject *)pointer))
+                    reference = CPools::GetObjectRef((CObject *)pointer);
+                MoonOpcodePut8(buffer, position, ARGLIST_VALUE);
+                MoonOpcodePut32(buffer, position, reference);
+            } else {
+                lua_pop(L, 3);
+                continue;
+            }
+            argumentCount++;
+            lua_pop(L, 3);
+        }
+    }
+
+    const char *results = lua_isstring(L, 3) ? lua_tostring(L, 3) : "";
+    int resultSlots = 0;
+    for (const char *p = results; *p; p++) {
+        if (*p == 'b')
+            continue;
+        if (position + 8 >= (int)sizeof(buffer))
+            break;
+        MoonOpcodePut8(buffer, position, ARGLIST_LOCAL);
+        MoonOpcodePut16(buffer, position, resultSlots++);
+    }
+
+    CRunningScript script;
+    script.Init();
+    script.BaseAddressOfThisScript = buffer;
+    script.PCPointer = buffer;
+    script.bActive = true;
+    script.ScriptBrainType = 0;
+    script.ProcessOneCommand();
+
+    int slot = 0;
+    for (const char *p = results; *p; p++) {
+        if (*p == 'i') {
+            lua_pushinteger(L, script.Locals[slot++]);
+        } else if (*p == 'f') {
+            float value;
+            memcpy(&value, &script.Locals[slot++], 4);
+            lua_pushnumber(L, value);
+        } else if (*p == 'b') {
+            lua_pushboolean(L, script.CmpFlag);
+        } else if (*p == 'p' || *p == 'c' || *p == 'o') {
+            const Int32 reference = script.Locals[slot++];
+            void *pointer = NULL;
+            if (*p == 'p')
+                pointer = CPools::GetPed(reference);
+            else if (*p == 'c')
+                pointer = CPools::GetVehicle(reference);
+            else
+                pointer = CPools::GetObject(reference);
+            lua_pushinteger(L, (lua_Integer)MoonHandleFor(pointer));
+        } else {
+            lua_pushnil(L);
+        }
+    }
+    return (int)(results ? strlen(results) : 0);
+}
+
 int lua_getGameGlobal(lua_State *L)
 {
     const int index = luaL_checkint(L, 1);
@@ -2377,6 +3234,96 @@ void MoonRegisterApi(lua_State *L, MoonScript *script)
     lua_register(L, "removeWaypoint", lua_removeWaypoint);
     lua_register(L, "setMapRoute", lua_setMapRoute);
     lua_register(L, "clearMapRoute", lua_clearMapRoute);
+    lua_register(L, "getAllPeds", lua_getAllPeds);
+    lua_register(L, "getAllChars", lua_getAllPeds);
+    lua_register(L, "getAllVehicles", lua_getAllVehicles);
+    lua_register(L, "getAllCars", lua_getAllVehicles);
+    lua_register(L, "getAllObjects", lua_getAllObjects);
+    lua_register(L, "getPedPoolSize", lua_getPedPoolSize);
+    lua_register(L, "getVehiclePoolSize", lua_getVehiclePoolSize);
+    lua_register(L, "getObjectPoolSize", lua_getObjectPoolSize);
+    lua_register(L, "isCharValid", lua_isCharValid);
+    lua_register(L, "isCarValid", lua_isCarValid);
+    lua_register(L, "isObjectValid", lua_isObjectValid);
+    lua_register(L, "getEntityType", lua_getEntityType);
+    lua_register(L, "getCharArmour", lua_getCharArmour);
+    lua_register(L, "setCharArmour", lua_setCharArmour);
+    lua_register(L, "getCharMaxHealth", lua_getCharMaxHealth);
+    lua_register(L, "setCharMaxHealth", lua_setCharMaxHealth);
+    lua_register(L, "getCharWeapon", lua_getCharWeapon);
+    lua_register(L, "getCharAmmo", lua_getCharAmmo);
+    lua_register(L, "giveWeaponToChar", lua_giveWeaponToChar);
+    lua_register(L, "setCurrentCharWeapon", lua_setCurrentCharWeapon);
+    lua_register(L, "isCharDead", lua_isCharDead);
+    lua_register(L, "getCharSpeed", lua_getCharSpeed);
+    lua_register(L, "getCharVelocity", lua_getCharVelocity);
+    lua_register(L, "setCharVelocity", lua_setCharVelocity);
+    lua_register(L, "getCharBonePosition", lua_getCharBonePosition);
+    lua_register(L, "setCharVisible", lua_setCharVisible);
+    lua_register(L, "setCharCollision", lua_setCharCollision);
+    lua_register(L, "isCharInAnyBoat", lua_isCharInAnyBoat);
+    lua_register(L, "isCharInAnyHeli", lua_isCharInAnyHeli);
+    lua_register(L, "isCharInAnyPlane", lua_isCharInAnyPlane);
+    lua_register(L, "isCharInAnyBike", lua_isCharInAnyBike);
+    lua_register(L, "getCharCar", lua_getCharCar);
+    lua_register(L, "getCarHealth", lua_getCarHealth);
+    lua_register(L, "setCarHealth", lua_setCarHealth);
+    lua_register(L, "fixCar", lua_fixCar);
+    lua_register(L, "explodeCar", lua_explodeCar);
+    lua_register(L, "getCarSpeed", lua_getCarSpeed);
+    lua_register(L, "getCarVelocity", lua_getCarVelocity);
+    lua_register(L, "setCarVelocity", lua_setCarVelocity);
+    lua_register(L, "getCarHeading", lua_getCarHeading);
+    lua_register(L, "setCarHeading", lua_setCarHeading);
+    lua_register(L, "getCarColours", lua_getCarColours);
+    lua_register(L, "setCarColours", lua_setCarColours);
+    lua_register(L, "isCarEngineOn", lua_isCarEngineOn);
+    lua_register(L, "setCarEngineOn", lua_setCarEngineOn);
+    lua_register(L, "getCarOccupants", lua_getCarOccupants);
+    lua_register(L, "getCarTrailer", lua_getCarTrailer);
+    lua_register(L, "attachTrailerToCar", lua_attachTrailerToCar);
+    lua_register(L, "detachTrailerFromCar", lua_detachTrailerFromCar);
+    lua_register(L, "isCarUpsideDown", lua_isCarUpsideDown);
+    lua_register(L, "isCarOnAllWheels", lua_isCarOnAllWheels);
+    lua_register(L, "setCarVisible", lua_setCarVisible);
+    lua_register(L, "setCarCollision", lua_setCarCollision);
+    lua_register(L, "getPlayerHealth", lua_getPlayerHealth);
+    lua_register(L, "setPlayerHealth", lua_setPlayerHealth);
+    lua_register(L, "getPlayerArmour", lua_getPlayerArmour);
+    lua_register(L, "setPlayerArmour", lua_setPlayerArmour);
+    lua_register(L, "getPlayerModel", lua_getPlayerModel);
+    lua_register(L, "getPlayerWantedLevel", lua_getPlayerWantedLevel);
+    lua_register(L, "setPlayerWantedLevel", lua_setPlayerWantedLevel);
+    lua_register(L, "clearWantedLevel", lua_clearWantedLevel);
+    lua_register(L, "getWeather", lua_getWeather);
+    lua_register(L, "setWeather", lua_setWeather);
+    lua_register(L, "forceWeather", lua_forceWeather);
+    lua_register(L, "releaseWeather", lua_releaseWeather);
+    lua_register(L, "getGameSpeed", lua_getGameSpeed);
+    lua_register(L, "setGameSpeed", lua_setGameSpeed);
+    lua_register(L, "getGroundZFor3dCoord", lua_getGroundZFor3dCoord);
+    lua_register(L, "getCameraPosition", lua_getCameraPosition);
+    lua_register(L, "getCameraFov", lua_getCameraFov);
+    lua_register(L, "setCameraBehindPlayer", lua_setCameraBehindPlayer);
+    lua_register(L, "restoreCameraJumpcut", lua_restoreCameraJumpcut);
+    lua_register(L, "setCameraFade", lua_setCameraFade);
+    lua_register(L, "shakeCamera", lua_shakeCamera);
+    lua_register(L, "addBlipForCoord", lua_addBlipForCoord);
+    lua_register(L, "addBlipForChar", lua_addBlipForChar);
+    lua_register(L, "addBlipForCar", lua_addBlipForCar);
+    lua_register(L, "addBlipForObject", lua_addBlipForObject);
+    lua_register(L, "removeBlip", lua_removeBlip);
+    lua_register(L, "changeBlipColour", lua_changeBlipColour);
+    lua_register(L, "changeBlipScale", lua_changeBlipScale);
+    lua_register(L, "setBlipSprite", lua_setBlipSprite);
+    lua_register(L, "setBlipDisplay", lua_setBlipDisplay);
+    lua_register(L, "changeBlipDisplay", lua_setBlipDisplay);
+    lua_register(L, "setCoordBlipAppearance", lua_setCoordBlipAppearance);
+    lua_register(L, "setBlipCoordinates", lua_setBlipCoordinates);
+    lua_register(L, "fileExists", lua_fileExists);
+    lua_register(L, "readFile", lua_readFile);
+    lua_register(L, "writeFile", lua_writeFile);
+    lua_register(L, "runOpcode", lua_runOpcode);
     lua_register(L, "getGameGlobal", lua_getGameGlobal);
     lua_register(L, "setGameGlobal", lua_setGameGlobal);
     lua_register(L, "getGameGlobalFloat", lua_getGameGlobalFloat);

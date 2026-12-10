@@ -213,6 +213,7 @@ body.touch #touchcontrols { display: block; }
             <label class="wa-file">IMPORT LUA MOD<input id="launch-mod-lua" type="file" accept=".lua" multiple></label>
             <label class="wa-file">ADD MOD FILES<input id="launch-mod-files" type="file" multiple></label>
             <label class="wa-file">ADD MOD FOLDER<input id="launch-mod-folder" type="file" webkitdirectory multiple></label>
+            <button id="launch-lua-docs" type="button">LUA API DOCS</button>
             <button id="launch-mods-clear" type="button">CLEAR</button>
         </div>
         <button id="launch-mods-close" class="wa-close" type="button">BACK</button>
@@ -1768,6 +1769,7 @@ function initLauncher()
     });
     document.getElementById('launch-mods').addEventListener('click', () => showModsPanel(true));
     document.getElementById('launch-mods-close').addEventListener('click', () => showModsPanel(false));
+    document.getElementById('launch-lua-docs').addEventListener('click', () => window.open('lua-api.html', '_blank', 'noopener'));
     document.getElementById('launch-mods-clear').addEventListener('click', clearMods);
     document.getElementById('launch-mod-lua').addEventListener('change', async (event) => {
         const files = Array.from(event.target.files || []);
