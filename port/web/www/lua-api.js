@@ -263,6 +263,7 @@ window.LUA_API = [
 ]},
 {c:'Opcodes', f:[
 ['runOpcode','runOpcode(opcode, args, resultTypes)','...','Calls an SCM opcode through the game VM. args is a table of {type, value}; types: i, f, b, ped, car, obj, g, l. resultTypes is a string of i, f, b, ped, car, obj. Example: GET_CHAR_COORDINATES (0x00A0).','local x, y, z = runOpcode(0x00A0, {{"ped", playerPed}}, "fff")',1],
+['Port opcode 0x7F01','runOpcode(0x7F01, {{"i", enabled}}, "")','','Port opcode: sets the game widescreen option and clears cinematic bars. Used by widescreen.lua.','runOpcode(0x7F01, {{"i", 1}}, "")',1],
 ]},
 {c:'Rendering helpers', f:[
 ['renderDrawLine','renderDrawLine(x1, y1, x2, y2, width, argb)','','Draws a line with ImGui.','renderDrawLine(10, 10, 100, 100, 2, 0xFFFF0000)'],

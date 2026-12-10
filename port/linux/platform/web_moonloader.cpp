@@ -2608,6 +2608,24 @@ void MoonOpcodePutFloat(UInt8 *buffer, int &position, float value)
 int lua_runOpcode(lua_State *L)
 {
     const int opcode = luaL_checkint(L, 1);
+    // Port opcode 0x7F01: set the game's widescreen option (camera aspect/FOV) and clear the cinematic bars.
+    // This is the opcode the Widescreen Fix sample uses; real SCM opcodes keep their 0..2638 range.
+    if (opcode == 0x7F01) {
+        int enabled = 0;
+        if (lua_istable(L, 2)) {
+            lua_rawgeti(L, 2, 1);
+            if (lua_istable(L, -1)) {
+                lua_rawgeti(L, -1, 2);
+                enabled = (int)lua_tointeger(L, -1);
+                lua_pop(L, 1);
+            }
+            lua_pop(L, 1);
+        }
+        FrontEndMenuManager.m_PrefsUseWideScreen = enabled != 0;
+        TheCamera.SetWideScreenOff();
+        lua_pushboolean(L, 1);
+        return 1;
+    }
     if (opcode < 0 || opcode > 2638) {
         lua_pushnil(L);
         return 1;

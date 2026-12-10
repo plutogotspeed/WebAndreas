@@ -3,6 +3,7 @@
 | Function | Signature | Returns |
 | --- | --- | --- |
 | [`runOpcode`](#runopcode) | `runOpcode(opcode, args, resultTypes)` | ... |
+| [`Port opcode 0x7F01`](#port-opcode-0x7f01) | `runOpcode(0x7F01, {{"i", enabled}}, "")` |  |
 
 ## `runOpcode`
 
@@ -15,5 +16,18 @@ Calls an SCM opcode through the game VM. args is a table of {type, value}; types
 
 ```lua
 local x, y, z = runOpcode(0x00A0, {{"ped", playerPed}}, "fff")
+```
+
+## `Port opcode 0x7F01`
+
+```lua
+runOpcode(0x7F01, {{"i", enabled}}, "")
+```
+**PORT extension**
+
+Port opcode: sets the game widescreen option and clears cinematic bars. Used by widescreen.lua.
+
+```lua
+runOpcode(0x7F01, {{"i", 1}}, "")
 ```
 

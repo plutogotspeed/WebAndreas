@@ -173,6 +173,7 @@ copyFile(path.join(wwwFolder, 'pricedown.ttf'), path.join(siteFolder, 'pricedown
 copyFile(path.join(wwwFolder, 'pricedown-license.txt'), path.join(siteFolder, 'pricedown-license.txt'));
 copyFile(path.join(wwwFolder, 'logo.webm'), path.join(siteFolder, 'logo.webm'));
 copyFile(path.join(wwwFolder, 'gps.lua'), path.join(siteFolder, 'gps.lua'));
+copyFile(path.join(wwwFolder, 'widescreen.lua'), path.join(siteFolder, 'widescreen.lua'));
 copyFile(path.join(wwwFolder, 'lua-api.html'), path.join(siteFolder, 'lua-api.html'));
 copyFile(path.join(wwwFolder, 'lua-api.js'), path.join(siteFolder, 'lua-api.js'));
 // Launcher background art is optional and intentionally not part of the source repository (it is game art). If the
