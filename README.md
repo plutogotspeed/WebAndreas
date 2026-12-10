@@ -28,6 +28,15 @@ The goal is a browser version that behaves like the PC game rather than a remake
 | Save / Load | Yes |
 | Player & NPC Shadows | Yes |
 
+## Documentation
+
+The Lua API reference is available in two forms:
+
+- **In the build:** the **LUA API DOCS** button in the MODS panel opens `/lua-api.html`, a searchable page generated from the runtime's function catalogue.
+- **GitBook:** `docs/gitbook/` is the GitBook source (`README.md`, `SUMMARY.md`, one page per category) and `.gitbook.yaml` points GitBook at it. Connect this repository to a [GitBook](https://www.gitbook.io/) space with Git Sync and publish; the same catalogue is regenerated with `node port/web/make-gitbook-docs.js docs/gitbook`.
+
+The catalogue covers every function registered by the runtime, including the MoonLoader-compatible core, pools/entities, vehicles, camera, weather, blips, files, ImGui/render helpers and the `runOpcode` SCM bridge. Port extensions are marked **PORT**.
+
 ## How it works
 
 WebAndreas is split into four layers:
