@@ -875,6 +875,11 @@ function report(message)
         add('worker: WebGL context restored');
         return;
     }
+    if (message.type === 'shaderUniforms') {
+        screen.style.filter = 'brightness(' + message.brightness.toFixed(3) + ') saturate(' +
+                              message.saturation.toFixed(3) + ') contrast(' + message.contrast.toFixed(3) + ')';
+        return;
+    }
     if (message.type === 'pointerlock') {
         wantPointerLock = !!message.lock;
         if (wantPointerLock)

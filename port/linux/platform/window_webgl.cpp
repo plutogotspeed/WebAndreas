@@ -18,6 +18,7 @@
 // loop, which the game's frame loop never does. So each finished frame is taken as an ImageBitmap and posted to the
 // page, which presents it on the visible canvas (www/index.html's drawFrame).
 #include "platform.h"
+#include "MemoryMapper.h"
 
 #include <emscripten.h>
 #include <emscripten/html5.h>
@@ -440,6 +441,12 @@ bool PortPadGetState(int, PortPadState *) { return false; }
 // 170 ms ahead, whatever the game's own channels are polling for. DirectSound's mixing was asynchronous too
  extern "C" void GtasaWebAudioPump(void);
 
+// Clean renderer-facing uniforms: the mapper state is read here (per frame) and posted to the page. No script or opcode
+// ever touches the GL context directly.
+EM_JS(void, gtasa_post_shader_uniforms, (float brightness, float saturation, float contrast), {
+    postMessage({type: 'shaderUniforms', brightness, saturation, contrast});
+});
+
 // The finished frame as the page's to show: an ImageBitmap, transferred to the page's main thread (www/index.html's
 // drawFrame). Emscripten's own commit is a no-op in this version (see the top of the file).
 EM_JS(void, gtasa_present_frame, (int force), {
@@ -699,6 +706,23 @@ void PortWindowSwap(bool vsync)
     PortWindowFrameDrawn();
     if (!glContext)
         return;
+
+    // The only route from a script/opcode to a visual effect: the mapper state is read by the renderer here. The
+    // page applies it as a canvas filter; no Lua or opcode touches a GL/WebGPU call.
+    {
+        WaShaderUniformState *uniforms = WaMapperShaderUniforms();
+        static float lastBrightness = -1.0f, lastSaturation = -1.0f, lastContrast = -1.0f;
+        const float brightness = 1.0f + uniforms->bloomIntensity * 0.25f;
+        const float saturation = uniforms->saturation;
+        const float contrast = 1.0f + (uniforms->gamma - 1.0f) * 0.5f;
+        if (brightness != lastBrightness || saturation != lastSaturation || contrast != lastContrast) {
+            lastBrightness = brightness;
+            lastSaturation = saturation;
+            lastContrast = contrast;
+            gtasa_post_shader_uniforms(brightness, saturation, contrast);
+        }
+    }
+
     static int swaps;
     if (PortTraceOn() && swaps % 100 == 0) {
         // the first frames and every 100 frames' worth: what the renderer asked the device for since the last line,

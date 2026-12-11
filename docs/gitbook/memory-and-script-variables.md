@@ -2,8 +2,11 @@
 
 | Function | Signature | Returns |
 | --- | --- | --- |
-| [`readMemory`](#readmemory) | `readMemory(address, size)` | int |
-| [`writeMemory`](#writememory) | `writeMemory(address, size, value)` |  |
+| [`readMemory`](#readmemory) | `readMemory(address, size, virtualProtect)` | int |
+| [`writeMemory`](#writememory) | `writeMemory(address, size, value, virtualProtect)` |  |
+| [`setShaderUniform`](#setshaderuniform) | `setShaderUniform(name, value)` | bool |
+| [`dumpMapperMisses`](#dumpmappermisses) | `dumpMapperMisses()` |  |
+| [`getMapperMisses`](#getmappermisses) | `getMapperMisses()` | string |
 | [`getStructElement`](#getstructelement) | `getStructElement(address, offset)` | int |
 | [`setStructElement`](#setstructelement) | `setStructElement(address, offset, value)` |  |
 | [`getStructFloatElement`](#getstructfloatelement) | `getStructFloatElement(address, offset)` | float |
@@ -16,11 +19,11 @@
 ## `readMemory`
 
 ```lua
-readMemory(address, size)
+readMemory(address, size, virtualProtect)
 ```
-**Returns:** int
+**Returns:** int · **PORT extension**
 
-Reads 1, 2, 4 or 8 bytes.
+Reads 1, 2, 4 or 8 bytes through the unified classic-PC-address mapper. virtualProtect is accepted and ignored. Unmapped addresses return 0 and are logged once (see getMapperMisses).
 
 ```lua
 local hp = readMemory(getCharPointer(ped) + 0x540, 4)
@@ -29,13 +32,53 @@ local hp = readMemory(getCharPointer(ped) + 0x540, 4)
 ## `writeMemory`
 
 ```lua
-writeMemory(address, size, value)
+writeMemory(address, size, value, virtualProtect)
 ```
+**PORT extension**
 
-Writes 1, 2, 4 or 8 bytes.
+Writes 1, 2, 4 or 8 bytes through the unified mapper. virtualProtect is accepted and ignored.
 
 ```lua
 writeMemory(ptr + 0x540, 4, 100)
+```
+
+## `setShaderUniform`
+
+```lua
+setShaderUniform(name, value)
+```
+**Returns:** bool · **PORT extension**
+
+Sets a renderer-facing uniform: timecycle_r/g/b/a, bloom, saturation, gamma, fov, aspect, weather, extra0..extra7. The renderer reads the state per frame; scripts never call WebGL.
+
+```lua
+setShaderUniform("bloom", 0.35)
+```
+
+## `dumpMapperMisses`
+
+```lua
+dumpMapperMisses()
+```
+**PORT extension**
+
+Prints the deduplicated unmapped-address/offset report to the page log.
+
+```lua
+dumpMapperMisses()
+```
+
+## `getMapperMisses`
+
+```lua
+getMapperMisses()
+```
+**Returns:** string · **PORT extension**
+
+Returns the deduplicated mapper miss report.
+
+```lua
+print(getMapperMisses())
 ```
 
 ## `getStructElement`

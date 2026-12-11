@@ -29,6 +29,8 @@ extern "C" {
 }
 
 #include "platform.h"
+#include "MemoryMapper.h"
+#include "OpcodeBridge.h"
 #include "skeleton/skeleton.h"
 #include "Control/Script.h"
 #include "Control/commands.h"
@@ -143,17 +145,8 @@ struct MoonHandle
     bool live;
 };
 
-struct MoonStaticAddress
-{
-    uintptr_t original;
-    uintptr_t wasm;
-    size_t size;
-};
-
 MoonHandle moonHandles[MAX_MOON_HANDLES];
 int moonHandleCount;
-MoonStaticAddress moonStaticAddresses[1024];
-int moonStaticAddressCount;
 
 uint32_t MoonHandleFor(void *ptr)
 {
@@ -236,15 +229,47 @@ bool MoonValidObject(CObject *object)
     return object && CPools::ms_pObjectPool && CPools::GetObjectPool().IsValidPtr(object);
 }
 
+// The unified mapper's POOL_RESOLVER path. Handles are the port's equivalent of classic entity pointers: the base is
+// virtual, but the struct offset survives translation (entity + 0x540 works).
+extern "C" void *WaPlutoResolveHandle(uint32_t address, uint32_t size)
+{
+    if (address < MOON_HANDLE_BASE)
+        return NULL;
+    const uint32_t slot = (address - MOON_HANDLE_BASE) / MOON_HANDLE_STRIDE;
+    if (slot >= (uint32_t)moonHandleCount)
+        return NULL;
+    MoonHandle &handle = moonHandles[slot];
+    const size_t offset = (size_t)(address - handle.base);
+    if (handle.live && offset <= MOON_HANDLE_STRIDE && size <= MOON_HANDLE_STRIDE - offset)
+        return (UInt8 *)handle.ptr + offset;
+    return NULL;
+}
+
+extern "C" uint32_t WaPlutoHandleForPed(void *ped)
+{
+    return MoonValidPed((CPed *)ped) ? MoonHandleFor(ped) : 0;
+}
+
+extern "C" uint32_t WaPlutoHandleForVehicle(void *vehicle)
+{
+    return MoonValidVehicle((CVehicle *)vehicle) ? MoonHandleFor(vehicle) : 0;
+}
+
+extern "C" void *WaPlutoPedFromHandle(uint32_t handle)
+{
+    CPed *ped = (CPed *)MoonHandlePtr(handle);
+    return MoonValidPed(ped) ? ped : NULL;
+}
+
+extern "C" void *WaPlutoVehicleFromHandle(uint32_t handle)
+{
+    CVehicle *vehicle = (CVehicle *)MoonHandlePtr(handle);
+    return MoonValidVehicle(vehicle) ? vehicle : NULL;
+}
+
 bool PortMoonLoaderMapAddress(uintptr_t original, void *wasm, size_t size)
 {
-    if (!wasm || !size || moonStaticAddressCount >= 1024)
-        return false;
-    MoonStaticAddress &entry = moonStaticAddresses[moonStaticAddressCount++];
-    entry.original = original;
-    entry.wasm = (uintptr_t)wasm;
-    entry.size = size;
-    return true;
+    return WaMapperRegisterRaw((uint32_t)original, wasm, (uint32_t)size, "MoonLoader address") != 0;
 }
 
 // Original PC addresses of the globals MoonLoader scripts reach by hardcoded address. The values come from
@@ -298,26 +323,9 @@ void MoonMapCommonAddresses()
 
 UInt8 *MoonResolveAddress(uintptr_t address, size_t size)
 {
-    if (address >= MOON_HANDLE_BASE) {
-        const uint32_t slot = (address - MOON_HANDLE_BASE) / MOON_HANDLE_STRIDE;
-        if (slot < (uint32_t)moonHandleCount) {
-            MoonHandle &handle = moonHandles[slot];
-            const size_t offset = (size_t)(address - handle.base);
-            if (handle.live && offset <= MOON_HANDLE_STRIDE && size <= MOON_HANDLE_STRIDE - offset)
-                return (UInt8 *)handle.ptr + offset;
-            return NULL;
-        }
-    }
-    for (int i = 0; i < moonStaticAddressCount; i++) {
-        const MoonStaticAddress &entry = moonStaticAddresses[i];
-        if (address >= entry.original && address - entry.original <= entry.size &&
-            size <= entry.size - (size_t)(address - entry.original))
-            return (UInt8 *)(entry.wasm + (address - entry.original));
-    }
-    const uintptr_t heap = (uintptr_t)emscripten_get_heap_size();
-    if (address < heap && size <= heap - address)
-        return (UInt8 *)address;
-    return NULL;
+    // All address translation is in MemoryMapper: handles (POOL_RESOLVER), raw/offset mappings, GET_SET scratch and
+    // the deduplicated miss logger. Keeping this as a wrapper makes existing call sites use the unified table.
+    return (UInt8 *)WaMapperResolve((uint32_t)address, (uint32_t)size);
 }
 
 // The mounted folder is Emscripten's FS; use it from JavaScript.
@@ -2671,58 +2679,93 @@ int lua_runOpcode(lua_State *L)
         lua_pushboolean(L, 1);
         return 1;
     }
-    // CLEO memory opcodes. CLEO is not part of the game's VM, so implement the two native-compatible ones here:
-    //   0A8C: write_memory  address size value virtual_protect
-    //   0A8D: read_memory   address size virtual_protect
-    // Addresses go through the same real-PC-address table as memory.*; virtual_protect is accepted and ignored
-    // (wasm linear memory is writable).
+    // CLEO memory opcodes are handled by OpcodeBridge/MemoryMapper. virtual_protect is accepted and ignored (wasm
+    // linear memory is writable). Unknown addresses get the mapper's deduplicated miss fallback, never a raw deref.
     if (opcode == 0x0A8C || opcode == 0x0A8D) {
         lua_Number addressArg, sizeArg, valueArg;
         if (!MoonOpcodeNumberArg(L, 2, 1, &addressArg) || !MoonOpcodeNumberArg(L, 2, 2, &sizeArg)) {
             lua_pushnil(L);
             return 1;
         }
-        const uintptr_t address = (uintptr_t)(UInt64)(Int64)addressArg;
-        const size_t size = (size_t)(UInt64)(Int64)sizeArg;
+        const uint32_t address = (uint32_t)(UInt64)(Int64)addressArg;
+        const uint32_t size = (uint32_t)(UInt64)(Int64)sizeArg;
         if (size != 1 && size != 2 && size != 4 && size != 8) {
             lua_pushnil(L);
             return 1;
         }
         if (opcode == 0x0A8D) {
-            UInt8 *p = MoonResolveAddress(address, size);
-            if (!p) {
+            int ok = 0;
+            const UInt64 value = WaOpcode0A8D(address, size, &ok);
+            if (!ok) {
                 lua_pushnil(L);
                 return 1;
             }
-            Int64 value = 0;
-            if (size == 1)
-                value = *(Int8 *)p;
-            else if (size == 2) {
-                Int16 v;
-                memcpy(&v, p, 2);
-                value = v;
-            } else if (size == 4) {
-                Int32 v;
-                memcpy(&v, p, 4);
-                value = v;
-            } else {
-                memcpy(&value, p, 8);
-            }
-            lua_pushnumber(L, (lua_Number)value);
+            lua_pushnumber(L, (lua_Number)(Int64)value);
             return 1;
         }
         if (!MoonOpcodeNumberArg(L, 2, 3, &valueArg)) {
             lua_pushnil(L);
             return 1;
         }
-        UInt8 *p = MoonResolveAddress(address, size);
-        if (!p) {
+        lua_pushboolean(L, WaOpcode0A8C(address, size, (UInt64)(Int64)valueArg) ? 1 : 0);
+        return 1;
+    }
+    // Core companion opcodes frequently used by memory-patch mods. These are direct handlers so they do not depend on
+    // a real CRunningScript's variable space; the Lua bridge's result types expose the values.
+    if (opcode == 0x00BF) {
+        int hours = 0, minutes = 0;
+        WaOpcode00BF(&hours, &minutes);
+        lua_pushinteger(L, hours);
+        lua_pushinteger(L, minutes);
+        return 2;
+    }
+    if (opcode == 0x00C0) {
+        lua_Number hours = 0, minutes = 0;
+        if (MoonOpcodeNumberArg(L, 2, 1, &hours) && MoonOpcodeNumberArg(L, 2, 2, &minutes))
+            WaOpcode00C0((int)hours, (int)minutes);
+        return 0;
+    }
+    if (opcode == 0x01B6) {
+        lua_Number weather = 0;
+        if (MoonOpcodeNumberArg(L, 2, 1, &weather))
+            WaOpcode01B6((int)weather);
+        return 0;
+    }
+    if (opcode == 0x0337) {
+        lua_Number pedHandle = 0, visible = 0;
+        if (MoonOpcodeNumberArg(L, 2, 1, &pedHandle) && MoonOpcodeNumberArg(L, 2, 2, &visible)) {
+            CPed *ped = (CPed *)MoonHandlePtr((uint32_t)(UInt64)(Int64)pedHandle);
+            if (ped)
+                WaOpcode0337(ped, visible != 0);
+        }
+        return 0;
+    }
+    if (opcode == 0x00AA) {
+        lua_Number carHandle = 0;
+        if (!MoonOpcodeNumberArg(L, 2, 1, &carHandle)) {
+            lua_pushnil(L);
+            return 1;
+        }
+        CVehicle *vehicle = (CVehicle *)MoonHandlePtr((uint32_t)(UInt64)(Int64)carHandle);
+        if (!vehicle) {
+            lua_pushnil(L);
+            return 1;
+        }
+        float x = 0, y = 0, z = 0;
+        WaOpcode00AA(vehicle, &x, &y, &z);
+        lua_pushnumber(L, x);
+        lua_pushnumber(L, y);
+        lua_pushnumber(L, z);
+        return 3;
+    }
+    if (opcode == 0x02E0) {
+        lua_Number pedHandle = 0;
+        if (!MoonOpcodeNumberArg(L, 2, 1, &pedHandle)) {
             lua_pushboolean(L, 0);
             return 1;
         }
-        UInt64 value = (UInt64)(Int64)valueArg;
-        memcpy(p, &value, size);
-        lua_pushboolean(L, 1);
+        CPed *ped = (CPed *)MoonHandlePtr((uint32_t)(UInt64)(Int64)pedHandle);
+        lua_pushboolean(L, ped && WaOpcode02E0(ped) ? 1 : 0);
         return 1;
     }
     if (opcode < 0 || opcode > 2638) {
@@ -3439,18 +3482,18 @@ int lua_memory_read(lua_State *L)
 {
     const uintptr_t address = MoonAddressArg(L, 1);
     const size_t size = (size_t)luaL_checkinteger(L, 2);
-    UInt8 *p = MoonResolveAddress(address, size);
-    if (!p) {
+    int ok = 0;
+    const UInt64 raw = WaMapperRead((uint32_t)address, (uint32_t)size, &ok);
+    if (!ok || (size != 1 && size != 2 && size != 4 && size != 8)) {
         lua_pushnil(L);
         return 1;
     }
     Int64 value = 0;
     switch (size) {
-    case 1: value = *(Int8 *)p; break;
-    case 2: { Int16 v; memcpy(&v, p, 2); value = v; break; }
-    case 4: { Int32 v; memcpy(&v, p, 4); value = v; break; }
-    case 8: { Int64 v; memcpy(&v, p, 8); value = v; break; }
-    default: lua_pushnil(L); return 1;
+    case 1: value = (Int8)raw; break;
+    case 2: value = (Int16)raw; break;
+    case 4: value = (Int32)raw; break;
+    case 8: value = (Int64)raw; break;
     }
     lua_pushnumber(L, (lua_Number)value);
     return 1;
@@ -3461,151 +3504,117 @@ int lua_memory_write(lua_State *L)
     const uintptr_t address = MoonAddressArg(L, 1);
     const lua_Number number = luaL_checknumber(L, 2);
     const size_t size = (size_t)luaL_checkinteger(L, 3);
-    UInt8 *p = MoonResolveAddress(address, size);
-    if (!p)
-        return 0;
-    UInt64 value = (UInt64)number;
-    switch (size) {
-    case 1: { UInt8 v = (UInt8)value; memcpy(p, &v, 1); break; }
-    case 2: { UInt16 v = (UInt16)value; memcpy(p, &v, 2); break; }
-    case 4: { UInt32 v = (UInt32)value; memcpy(p, &v, 4); break; }
-    case 8: { UInt64 v = value; memcpy(p, &v, 8); break; }
-    default: break;
-    }
+    WaMapperWrite((uint32_t)address, (uint32_t)size, (UInt64)number);
     return 0;
 }
 
 int lua_memory_getint8(lua_State *L)
 {
-    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 1);
-    lua_pushnumber(L, p ? (lua_Number)*(Int8 *)p : 0);
+    int ok = 0;
+    const UInt64 raw = WaMapperRead((uint32_t)MoonAddressArg(L, 1), 1, &ok);
+    lua_pushnumber(L, ok ? (lua_Number)(Int8)raw : 0);
     return 1;
 }
 
 int lua_memory_getint16(lua_State *L)
 {
-    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 2);
-    Int16 v = 0;
-    if (p)
-        memcpy(&v, p, 2);
-    lua_pushnumber(L, (lua_Number)v);
+    int ok = 0;
+    const UInt64 raw = WaMapperRead((uint32_t)MoonAddressArg(L, 1), 2, &ok);
+    lua_pushnumber(L, ok ? (lua_Number)(Int16)raw : 0);
     return 1;
 }
 
 int lua_memory_getint32(lua_State *L)
 {
-    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 4);
-    Int32 v = 0;
-    if (p)
-        memcpy(&v, p, 4);
-    lua_pushnumber(L, (lua_Number)v);
+    int ok = 0;
+    const UInt64 raw = WaMapperRead((uint32_t)MoonAddressArg(L, 1), 4, &ok);
+    lua_pushnumber(L, ok ? (lua_Number)(Int32)raw : 0);
     return 1;
 }
 
 int lua_memory_getint64(lua_State *L)
 {
-    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 8);
-    Int64 v = 0;
-    if (p)
-        memcpy(&v, p, 8);
-    lua_pushnumber(L, (lua_Number)v);
+    int ok = 0;
+    const UInt64 raw = WaMapperRead((uint32_t)MoonAddressArg(L, 1), 8, &ok);
+    lua_pushnumber(L, ok ? (lua_Number)(Int64)raw : 0);
     return 1;
 }
 
 int lua_memory_getuint8(lua_State *L)
 {
-    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 1);
-    lua_pushnumber(L, p ? (lua_Number)*(UInt8 *)p : 0);
+    int ok = 0;
+    const UInt64 raw = WaMapperRead((uint32_t)MoonAddressArg(L, 1), 1, &ok);
+    lua_pushnumber(L, ok ? (lua_Number)(UInt8)raw : 0);
     return 1;
 }
 
 int lua_memory_getuint16(lua_State *L)
 {
-    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 2);
-    UInt16 v = 0;
-    if (p)
-        memcpy(&v, p, 2);
-    lua_pushnumber(L, (lua_Number)v);
+    int ok = 0;
+    const UInt64 raw = WaMapperRead((uint32_t)MoonAddressArg(L, 1), 2, &ok);
+    lua_pushnumber(L, ok ? (lua_Number)(UInt16)raw : 0);
     return 1;
 }
 
 int lua_memory_getuint32(lua_State *L)
 {
-    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 4);
-    UInt32 v = 0;
-    if (p)
-        memcpy(&v, p, 4);
-    lua_pushnumber(L, (lua_Number)v);
+    int ok = 0;
+    const UInt64 raw = WaMapperRead((uint32_t)MoonAddressArg(L, 1), 4, &ok);
+    lua_pushnumber(L, ok ? (lua_Number)(UInt32)raw : 0);
     return 1;
 }
 
 int lua_memory_getuint64(lua_State *L)
 {
-    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 8);
-    UInt64 v = 0;
-    if (p)
-        memcpy(&v, p, 8);
-    lua_pushnumber(L, (lua_Number)v);
+    int ok = 0;
+    const UInt64 raw = WaMapperRead((uint32_t)MoonAddressArg(L, 1), 8, &ok);
+    lua_pushnumber(L, ok ? (lua_Number)raw : 0);
     return 1;
 }
 
 int lua_memory_getfloat(lua_State *L)
 {
-    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 4);
+    int ok = 0;
+    const UInt64 raw = WaMapperRead((uint32_t)MoonAddressArg(L, 1), 4, &ok);
     float v = 0.0f;
-    if (p)
-        memcpy(&v, p, 4);
+    if (ok)
+        memcpy(&v, &raw, 4);
     lua_pushnumber(L, (lua_Number)v);
     return 1;
 }
 
 int lua_memory_getdouble(lua_State *L)
 {
-    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 8);
+    int ok = 0;
+    const UInt64 raw = WaMapperRead((uint32_t)MoonAddressArg(L, 1), 8, &ok);
     double v = 0.0;
-    if (p)
-        memcpy(&v, p, 8);
+    if (ok)
+        memcpy(&v, &raw, 8);
     lua_pushnumber(L, (lua_Number)v);
     return 1;
 }
 
 int lua_memory_setint8(lua_State *L)
 {
-    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 1);
-    if (p) {
-        Int8 v = (Int8)luaL_checknumber(L, 2);
-        memcpy(p, &v, 1);
-    }
+    WaMapperWrite((uint32_t)MoonAddressArg(L, 1), 1, (UInt64)(Int8)luaL_checknumber(L, 2));
     return 0;
 }
 
 int lua_memory_setint16(lua_State *L)
 {
-    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 2);
-    if (p) {
-        Int16 v = (Int16)luaL_checknumber(L, 2);
-        memcpy(p, &v, 2);
-    }
+    WaMapperWrite((uint32_t)MoonAddressArg(L, 1), 2, (UInt64)(Int16)luaL_checknumber(L, 2));
     return 0;
 }
 
 int lua_memory_setint32(lua_State *L)
 {
-    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 4);
-    if (p) {
-        Int32 v = (Int32)luaL_checknumber(L, 2);
-        memcpy(p, &v, 4);
-    }
+    WaMapperWrite((uint32_t)MoonAddressArg(L, 1), 4, (UInt64)(Int32)luaL_checknumber(L, 2));
     return 0;
 }
 
 int lua_memory_setint64(lua_State *L)
 {
-    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 8);
-    if (p) {
-        Int64 v = (Int64)luaL_checknumber(L, 2);
-        memcpy(p, &v, 8);
-    }
+    WaMapperWrite((uint32_t)MoonAddressArg(L, 1), 8, (UInt64)(Int64)luaL_checknumber(L, 2));
     return 0;
 }
 
@@ -3616,21 +3625,19 @@ int lua_memory_setuint64(lua_State *L) { return lua_memory_setint64(L); }
 
 int lua_memory_setfloat(lua_State *L)
 {
-    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 4);
-    if (p) {
-        float v = (float)luaL_checknumber(L, 2);
-        memcpy(p, &v, 4);
-    }
+    float v = (float)luaL_checknumber(L, 2);
+    UInt64 raw = 0;
+    memcpy(&raw, &v, 4);
+    WaMapperWrite((uint32_t)MoonAddressArg(L, 1), 4, raw);
     return 0;
 }
 
 int lua_memory_setdouble(lua_State *L)
 {
-    UInt8 *p = MoonResolveAddress(MoonAddressArg(L, 1), 8);
-    if (p) {
-        double v = (double)luaL_checknumber(L, 2);
-        memcpy(p, &v, 8);
-    }
+    double v = (double)luaL_checknumber(L, 2);
+    UInt64 raw = 0;
+    memcpy(&raw, &v, 8);
+    WaMapperWrite((uint32_t)MoonAddressArg(L, 1), 8, raw);
     return 0;
 }
 
@@ -3713,10 +3720,12 @@ int lua_memory_copy(lua_State *L)
     const uintptr_t dest = MoonAddressArg(L, 1);
     const uintptr_t src = MoonAddressArg(L, 2);
     const size_t size = (size_t)luaL_checkinteger(L, 3);
-    UInt8 *d = MoonResolveAddress(dest, size);
-    UInt8 *s = MoonResolveAddress(src, size);
-    if (d && s)
-        memmove(d, s, size);
+    for (size_t i = 0; i < size; i++) {
+        int ok = 0;
+        UInt64 value = WaMapperRead((uint32_t)(src + i), 1, &ok);
+        if (ok)
+            WaMapperWrite((uint32_t)(dest + i), 1, value);
+    }
     return 0;
 }
 
@@ -3725,9 +3734,16 @@ int lua_memory_compare(lua_State *L)
     const uintptr_t a = MoonAddressArg(L, 1);
     const uintptr_t b = MoonAddressArg(L, 2);
     const size_t size = (size_t)luaL_checkinteger(L, 3);
-    UInt8 *pa = MoonResolveAddress(a, size);
-    UInt8 *pb = MoonResolveAddress(b, size);
-    lua_pushboolean(L, pa && pb && memcmp(pa, pb, size) == 0);
+    for (size_t i = 0; i < size; i++) {
+        int oka = 0, okb = 0;
+        const UInt64 va = WaMapperRead((uint32_t)(a + i), 1, &oka);
+        const UInt64 vb = WaMapperRead((uint32_t)(b + i), 1, &okb);
+        if (!oka || !okb || va != vb) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+    }
+    lua_pushboolean(L, 1);
     return 1;
 }
 
@@ -3736,15 +3752,16 @@ int lua_memory_fill(lua_State *L)
     const uintptr_t address = MoonAddressArg(L, 1);
     const int value = luaL_checkint(L, 2);
     const size_t size = (size_t)luaL_checkinteger(L, 3);
-    UInt8 *p = MoonResolveAddress(address, size);
-    if (p)
-        memset(p, value, size);
+    for (size_t i = 0; i < size; i++)
+        WaMapperWrite((uint32_t)(address + i), 1, (UInt64)(UInt8)value);
     return 0;
 }
 
 int lua_memory_strptr(lua_State *L)
 {
-    const char *text = luaL_checkstring(L, 1);
+    size_t length = 0;
+    const char *text = luaL_checklstring(L, 1, &length);
+    WaMapperRegisterWasmPointer((uint32_t)(uintptr_t)text, (uint32_t)length + 1);
     lua_pushnumber(L, (lua_Number)(uintptr_t)text);
     return 1;
 }
@@ -3767,14 +3784,11 @@ int lua_memory_getstruct(lua_State *L)
 {
     const uintptr_t address = MoonAddressArg(L, 1) + (uintptr_t)luaL_checkinteger(L, 2);
     const size_t size = (size_t)luaL_optinteger(L, 3, 4);
-    UInt8 *p = MoonResolveAddress(address, size);
-    UInt32 value = 0;
-    if (p) {
-        if (size >= 4) { memcpy(&value, p, 4); }
-        else if (size >= 2) { UInt16 v; memcpy(&v, p, 2); value = v; }
-        else if (size >= 1) { value = *p; }
-    }
-    lua_pushnumber(L, (lua_Number)value);
+    int ok = 0;
+    UInt64 value = 0;
+    if (size == 1 || size == 2 || size == 4 || size == 8)
+        value = WaMapperRead((uint32_t)address, (uint32_t)size, &ok);
+    lua_pushnumber(L, ok ? (lua_Number)(UInt32)value : 0);
     return 1;
 }
 
@@ -3783,22 +3797,19 @@ int lua_memory_setstruct(lua_State *L)
     const uintptr_t address = MoonAddressArg(L, 1) + (uintptr_t)luaL_checkinteger(L, 2);
     const size_t size = (size_t)luaL_optinteger(L, 3, 4);
     const UInt32 value = (UInt32)luaL_checknumber(L, 4);
-    UInt8 *p = MoonResolveAddress(address, size);
-    if (p) {
-        if (size >= 4) { memcpy(p, &value, 4); }
-        else if (size >= 2) { UInt16 v = (UInt16)value; memcpy(p, &v, 2); }
-        else if (size >= 1) { *p = (UInt8)value; }
-    }
+    if (size == 1 || size == 2 || size == 4 || size == 8)
+        WaMapperWrite((uint32_t)address, (uint32_t)size, (UInt64)value);
     return 0;
 }
 
 int lua_memory_getstructfloat(lua_State *L)
 {
     const uintptr_t address = MoonAddressArg(L, 1) + (uintptr_t)luaL_checkinteger(L, 2);
-    UInt8 *p = MoonResolveAddress(address, 4);
+    int ok = 0;
+    const UInt64 raw = WaMapperRead((uint32_t)address, 4, &ok);
     float value = 0.0f;
-    if (p)
-        memcpy(&value, p, 4);
+    if (ok)
+        memcpy(&value, &raw, 4);
     lua_pushnumber(L, (lua_Number)value);
     return 1;
 }
@@ -3807,9 +3818,9 @@ int lua_memory_setstructfloat(lua_State *L)
 {
     const uintptr_t address = MoonAddressArg(L, 1) + (uintptr_t)luaL_checkinteger(L, 2);
     const float value = (float)luaL_checknumber(L, 3);
-    UInt8 *p = MoonResolveAddress(address, 4);
-    if (p)
-        memcpy(p, &value, 4);
+    UInt64 raw = 0;
+    memcpy(&raw, &value, 4);
+    WaMapperWrite((uint32_t)address, 4, raw);
     return 0;
 }
 
@@ -3817,14 +3828,14 @@ int lua_readMemory(lua_State *L)
 {
     const uintptr_t address = MoonAddressArg(L, 1);
     const size_t size = (size_t)luaL_checkinteger(L, 2);
-    UInt8 *p = MoonResolveAddress(address, size);
-    if (!p) {
+    // Optional MoonLoader virtual-protect argument (Lua index 3) is accepted and ignored; wasm memory is writable.
+    int ok = 0;
+    const UInt64 value = WaMapperRead((uint32_t)address, (uint32_t)size, &ok);
+    if (!ok) {
         lua_pushnumber(L, 0);
         return 1;
     }
-    Int64 value = 0;
-    memcpy(&value, p, size > 8 ? 8 : size);
-    lua_pushnumber(L, (lua_Number)value);
+    lua_pushnumber(L, (lua_Number)(Int64)value);
     return 1;
 }
 
@@ -3833,10 +3844,31 @@ int lua_writeMemory(lua_State *L)
     const uintptr_t address = MoonAddressArg(L, 1);
     const size_t size = (size_t)luaL_checkinteger(L, 2);
     const UInt64 value = (UInt64)luaL_checknumber(L, 3);
-    UInt8 *p = MoonResolveAddress(address, size);
-    if (p)
-        memcpy(p, &value, size > 8 ? 8 : size);
+    // Optional virtual-protect argument is accepted and ignored.
+    WaMapperWrite((uint32_t)address, (uint32_t)size, value);
     return 0;
+}
+
+int lua_setShaderUniform(lua_State *L)
+{
+    const char *name = luaL_checkstring(L, 1);
+    const float value = (float)luaL_checknumber(L, 2);
+    lua_pushboolean(L, WaMapperSetShaderUniform(name, value) ? 1 : 0);
+    return 1;
+}
+
+int lua_dumpMapperMisses(lua_State *L)
+{
+    (void)L;
+    WaMapperDumpMisses();
+    return 0;
+}
+
+int lua_getMapperMisses(lua_State *L)
+{
+    (void)L;
+    lua_pushstring(L, WaMapperGetMissReport());
+    return 1;
 }
 
 static const luaL_Reg moon_memory_lib[] = {
@@ -4099,6 +4131,9 @@ void MoonRegisterApi(lua_State *L, MoonScript *script)
     lua_register(L, "setGameGlobalFloat", lua_setGameGlobalFloat);
     lua_register(L, "readMemory", lua_readMemory);
     lua_register(L, "writeMemory", lua_writeMemory);
+    lua_register(L, "setShaderUniform", lua_setShaderUniform);
+    lua_register(L, "dumpMapperMisses", lua_dumpMapperMisses);
+    lua_register(L, "getMapperMisses", lua_getMapperMisses);
     lua_register(L, "getStructElement", lua_memory_getstruct);
     lua_register(L, "setStructElement", lua_memory_setstruct);
     lua_register(L, "getStructFloatElement", lua_memory_getstructfloat);
@@ -4373,3 +4408,5 @@ void PortMoonLoaderUpdate()
     memcpy(moonKeyPrev, moonKeyNow, sizeof(moonKeyPrev));
     moonShiftPrev = moonShiftNow;
 }
+
+

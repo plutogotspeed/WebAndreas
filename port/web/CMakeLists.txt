@@ -239,6 +239,7 @@ endif()
 set(PLATFORM_GAME_SOURCES ${LINUX_PORT}/platform/osw_linux.cpp ${LINUX_PORT}/platform/cdstream_linux.cpp
     ${LINUX_PORT}/platform/aliases.cpp
     ${LINUX_PORT}/platform/web_moonloader.cpp ${LINUX_PORT}/platform/web_moonloader_addresses.cpp
+    ${LINUX_PORT}/platform/MemoryMapper.cpp ${LINUX_PORT}/platform/OpcodeBridge.cpp
     ${WINDOW_SOURCE}
     ${LINUX_PORT}/platform/window_frames.cpp ${RENDER_SOURCE}
     ${LINUX_PORT}/stubs/usertracks_null.cpp)
@@ -253,6 +254,9 @@ target_include_directories(gtasa_platform PRIVATE ${ROOT}/src/Game ${ROOT}/src/R
 foreach(source ${PLATFORM_GAME_SOURCES})
   set_property(SOURCE ${source} APPEND PROPERTY COMPILE_OPTIONS ${GAME_CXX_OPTIONS})
 endforeach()
+# The unified mapper and opcode bridge use C++20 containers/lambdas; the rest of the platform layer stays C++98.
+set_property(SOURCE ${LINUX_PORT}/platform/MemoryMapper.cpp ${LINUX_PORT}/platform/OpcodeBridge.cpp
+             APPEND PROPERTY COMPILE_OPTIONS "-std=gnu++20")
 # The generated address table trips many private/incomplete names at once while it is being curated.
 set_source_files_properties(${LINUX_PORT}/platform/web_moonloader_addresses.cpp PROPERTIES COMPILE_OPTIONS "-ferror-limit=200")
 add_executable(gta_sa $<TARGET_OBJECTS:gtasa_game> $<TARGET_OBJECTS:gtasa_renderware>
@@ -309,11 +313,15 @@ if(GTASA_WEB_BROWSER)
     # --trace's draw counts: window_webgl.cpp wraps these three and counts them (__wrap_gl*)
     "-Wl,--wrap=glDrawElements" "-Wl,--wrap=glDrawArrays" "-Wl,--wrap=glClear"
     # web_moonloader.cpp draws a script route inside the game's radar and frontend-map passes (__wrap_CRadar_*)
-    "-Wl,--wrap=_ZN6CRadar7DrawMapEv" "-Wl,--wrap=_ZN6CRadar9DrawBlipsEv")
+    "-Wl,--wrap=_ZN6CRadar7DrawMapEv" "-Wl,--wrap=_ZN6CRadar9DrawBlipsEv"
+    # MemoryMapper's gravity override wraps CPhysical::ApplyGravity; the default path calls the original.
+    "-Wl,--wrap=_ZN9CPhysical12ApplyGravityEv")
 elseif(GTASA_WEB_NODERAWFS)
   target_link_options(gta_sa PRIVATE -sNODERAWFS=1 -sENVIRONMENT=node
-    "-Wl,--wrap=_ZN6CRadar7DrawMapEv" "-Wl,--wrap=_ZN6CRadar9DrawBlipsEv")
+    "-Wl,--wrap=_ZN6CRadar7DrawMapEv" "-Wl,--wrap=_ZN6CRadar9DrawBlipsEv"
+    "-Wl,--wrap=_ZN9CPhysical12ApplyGravityEv")
 else()
   target_link_options(gta_sa PRIVATE -sENVIRONMENT=node,web
-    "-Wl,--wrap=_ZN6CRadar7DrawMapEv" "-Wl,--wrap=_ZN6CRadar9DrawBlipsEv")
+    "-Wl,--wrap=_ZN6CRadar7DrawMapEv" "-Wl,--wrap=_ZN6CRadar9DrawBlipsEv"
+    "-Wl,--wrap=_ZN9CPhysical12ApplyGravityEv")
 endif()
