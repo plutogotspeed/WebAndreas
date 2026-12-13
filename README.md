@@ -1,7 +1,7 @@
 # WebAndreas
 
 Skip hastle and play here - https://webandreas.pages.dev
-WebAndreas Modding Docs (Custom LUA Mod Engine) - https://pluto-10.gitbook.io/webandreas-lua-api
+\nWebAndreas Modding Docs (Custom LUA Mod Engine) - https://pluto-10.gitbook.io/webandreas-lua-api
 
 ## Introduction
 A web port of the original **Grand Theft Auto: San Andreas**, built from the decompiled PC source and compiled to WebAssembly.
