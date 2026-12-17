@@ -445,11 +445,20 @@ static RwBool openglSkinAllInOneAtomicInstanceCB(void *object, RxOpenGLMeshInsta
             instanceData->emuArrayRef = 0;
             rebuild = TRUE;
         }
+        // A reinstance without a stored array (for example after the geometry was switched to/from native) must build
+        // one instead of locking NULL below.
+        if (!instanceData->emuArrayRef)
+            rebuild = TRUE;
 
         // The reinstance path is the else (line 915, after the instancing code); tested against FALSE, not with !,
         // which would reuse the condition above and put the literal pool's entries in another order.
         if (rebuild)
         {
+            if (instanceData->emuArrayRef)
+            {
+                emu_ArraysDelete(instanceData->emuArrayRef);
+                instanceData->emuArrayRef = 0;
+            }
             emu_ArraysReset();
 
             // The attribute indices are RQVertexAttributeType's (0 position, 1 texture coordinates, 2 normal, 3

@@ -19,13 +19,14 @@ extern "C" void MoonImGuiDrawScripts();
 namespace {
 
 bool imguiReady;
+bool imguiFailed;
 double lastFrameTime;
 
 }  // namespace
 
 extern "C" void PortImGuiFrame(int width, int height)
 {
-    if (width <= 0 || height <= 0)
+    if (width <= 0 || height <= 0 || imguiFailed)
         return;
     if (!imguiReady) {
         IMGUI_CHECKVERSION();
@@ -33,8 +34,15 @@ extern "C" void PortImGuiFrame(int width, int height)
         ImGuiIO &io = ImGui::GetIO();
         io.IniFilename = NULL;
         io.LogFilename = NULL;
+        // Scripts can leave a window or a Push/Pop unbalanced; recover stacks in EndFrame/after each callback and log
+        // the mistake instead of aborting the whole game from ImGui's recovery assert.
+        io.ConfigErrorRecoveryEnableAssert = false;
         if (!ImGui_ImplOpenGL3_Init("#version 100")) {
             fprintf(stderr, "imgui: OpenGL3 backend init failed\n");
+            if (io.BackendRendererUserData)
+                ImGui_ImplOpenGL3_Shutdown();
+            ImGui::DestroyContext();
+            imguiFailed = true;
             return;
         }
         imguiReady = true;

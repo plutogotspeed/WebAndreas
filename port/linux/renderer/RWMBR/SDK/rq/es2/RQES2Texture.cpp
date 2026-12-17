@@ -31,9 +31,13 @@ struct ES2Resource
 {
     unsigned int resourceSize;
     GLuint id;
+    unsigned int lastUsed;
 };
 
 static GLuint copyFramebuffer;
+static unsigned int es2PoolUseTick;
+
+void ES2ResetTextureState();
 
 class ES2ResourceContainer
 {
@@ -78,40 +82,54 @@ GLuint ES2ResourceContainer::GetResource(unsigned int size)
             return ret;
         }
     }
+    int best = -1;
     for (unsigned int i = 0; i < availableResources.n(); i++)
     {
-        if (availableResources[i].resourceSize > size && availableResources[i].resourceSize <= size * 3 / 2)
-        {
-            GLuint ret = availableResources[i].id;
-            curSize -= availableResources[i].resourceSize;
-            availableResources.RemoveUnordered(i);
-            PortPooledTextures = availableResources.n();
-            return ret;
-        }
+        // Best fit: the smallest pooled texture that can still be re-specified for this one (at most 1.5x its size),
+        // which leaves larger textures available for the allocations that actually need them.
+        if (availableResources[i].resourceSize > size && availableResources[i].resourceSize <= size * 3 / 2 &&
+            (best < 0 || availableResources[i].resourceSize < availableResources[best].resourceSize))
+            best = (int)i;
+    }
+    if (best >= 0)
+    {
+        GLuint ret = availableResources[best].id;
+        curSize -= availableResources[best].resourceSize;
+        availableResources.RemoveUnordered(best);
+        PortPooledTextures = availableResources.n();
+        return ret;
     }
     return 0;
 }
 
-// Resources of a quarter of the pool or more aren't kept; to make room, random ones are evicted
+// Resources of a quarter of the pool or more aren't kept; to make room, the least recently pooled/used entries are
+// evicted instead of a random slot (random eviction could throw away a hot texture seconds after it was released and
+// keep cold ones around).
 void ES2ResourceContainer::PutResource(GLuint id, unsigned int size)
 {
-    if (size >= maxUnusedSize / 4)
+    if (maxUnusedSize <= 0 || size == 0 || size >= (unsigned int)maxUnusedSize / 4)
     {
         DeleteResource(id);
         return;
     }
-    while (availableResources.n() && curSize + size > maxUnusedSize)
+    while (availableResources.n() && (unsigned int)curSize + size > (unsigned int)maxUnusedSize)
     {
-        int toDelete = abs(rand()) % availableResources.n();
-        curSize -= availableResources[toDelete].resourceSize;
-        DeleteResource(availableResources[toDelete].id);
-        availableResources.RemoveUnordered(toDelete);
+        unsigned int oldest = 0;
+        for (unsigned int i = 1; i < availableResources.n(); i++)
+        {
+            if (availableResources[i].lastUsed < availableResources[oldest].lastUsed)
+                oldest = i;
+        }
+        curSize -= availableResources[oldest].resourceSize;
+        DeleteResource(availableResources[oldest].id);
+        availableResources.RemoveUnordered(oldest);
         PortPooledTextures = availableResources.n();
     }
     curSize += size;
     ES2Resource newResource;
     newResource.resourceSize = size;
     newResource.id = id;
+    newResource.lastUsed = ++es2PoolUseTick;
     availableResources.Add(newResource);
     PortPooledTextures = availableResources.n();
 }
@@ -158,6 +176,7 @@ void RQ_Command_rqCleanup(char *&qData)
         glDeleteFramebuffers(1, &copyFramebuffer);
         copyFramebuffer = 0;
     }
+    ES2ResetTextureState();
 }
 
 // the same cleanup for callers that don't have a queue command (the web/desktop renderer close)
@@ -173,6 +192,7 @@ void RQES2Cleanup()
         glDeleteFramebuffers(1, &copyFramebuffer);
         copyFramebuffer = 0;
     }
+    ES2ResetTextureState();
 }
 
 RQTextureFormat GetES2TargetFormat(RQRenderTarget *forTarget)
@@ -829,6 +849,22 @@ void RQInvalidateClearStateCache()
     curClearColor = RQVector(-2.0f, -2.0f, -2.0f, -2.0f);
     curClearDepth = -1.0f;
     curClearStencil = -1;
+}
+
+// Resets the backend's cached GL object bindings for a new context (and clears the selected target/back buffer).
+// Without this, a recreated context could skip binding a texture/VAO because a stale GL name from the old context
+// looked already bound.
+void ES2ResetTextureState()
+{
+    ES2Texture::curActiveTexture = 0xff;
+    for (unsigned int i = 0; i < 8; i++)
+        ES2Texture::boundTextures[i] = (GLuint)-1;
+    for (unsigned int i = 0; i < 3; i++)
+        ES2Texture::activeTextures[i] = 0;
+    ES2RenderTarget::backBuffer = (GLuint)-1;
+    currentTarget = NULL;
+    es2PoolUseTick = 0;
+    RQInvalidateClearStateCache();
 }
 
 void RQ_Command_rqTargetClear(char *&qData)

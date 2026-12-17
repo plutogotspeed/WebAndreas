@@ -281,8 +281,17 @@ static RwBool OpenGLCopyCameraToTexture(RwRaster *srcRaster)
     {
         dstExt->tex = dstExt->rt->GetTexture();
     }
-    else if ((dstExt->tex == NULL) || (dstExt->tex->GetFormat() != format))
+    else if ((dstExt->tex == NULL) || (dstExt->tex->GetFormat() != format) ||
+             (dstExt->tex->GetWidth() != parentDstRaster->width) ||
+             (dstExt->tex->GetHeight() != parentDstRaster->height))
     {
+        // A raster that changed format or size needs a new RQTexture; release the previous one instead of overwriting
+        // the pointer (the old GL texture and its pooled/active bookkeeping would leak).
+        if (dstExt->tex != NULL)
+        {
+            RQTexture::Delete(dstExt->tex);
+            dstExt->tex = NULL;
+        }
         void *pixels = calloc(1, RQTexture::GetTextureSize(parentDstRaster->width, parentDstRaster->height, format));
 
         if (pixels == NULL)
@@ -290,6 +299,11 @@ static RwBool OpenGLCopyCameraToTexture(RwRaster *srcRaster)
             return FALSE;
         }
         dstExt->tex = RQTexture::Create(format, parentDstRaster->width, parentDstRaster->height, false);
+        if (dstExt->tex == NULL)
+        {
+            free(pixels);
+            return FALSE;
+        }
         dstExt->tex->SetWrap(WM_Repeat, WM_Repeat);
         dstExt->tex->UploadMip(0, pixels);
         free(pixels);

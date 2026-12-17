@@ -148,8 +148,15 @@ void RebuildReport()
         gReport = "(no mapper misses)\n";
 }
 
+// Deduplicated diagnostics are still bounded: a script scanning memory with dynamic addresses must not be able to
+// grow the miss sets and report string without limit.
+const size_t kMaxLoggedMisses = 4096;
+const size_t kMaxLoggedOffsetMisses = 1024;
+
 void LogMiss(uint32_t address, uint32_t size, bool write)
 {
+    if (gMisses.size() >= kMaxLoggedMisses)
+        return;
     const uint64_t key = ((uint64_t)address << 12) | ((uint64_t)(size & 0xF) << 1) | (write ? 1u : 0u);
     if (gMissKeys.insert(key).second)
     {
@@ -160,6 +167,8 @@ void LogMiss(uint32_t address, uint32_t size, bool write)
 
 void LogOffsetMiss(const char *baseType, uint32_t offset)
 {
+    if (gOffsetMisses.size() >= kMaxLoggedOffsetMisses)
+        return;
     const std::string name = baseType ? baseType : "unknown";
     const std::string key = name + ":" + std::to_string(offset);
     if (gOffsetMissKeys.insert(key).second)
@@ -882,7 +891,18 @@ extern "C" void WaMapperRegisterWasmPointer(uint32_t address, uint32_t size)
     for (const WasmRange &range : gWasmRanges)
         if (range.address == address && range.size == size)
             return;
-    gWasmRanges.push_back(WasmRange{address, size});
+    // memory.strptr() on changing Lua strings used to append one range per call. Keep a fixed ring of the most recent
+    // registrations so the table cannot grow for the whole session (older pointers fall through to the normal live
+    // wasm-heap range or the miss log).
+    const size_t kMaxWasmRanges = 1024;
+    static size_t nextRange;
+    if (gWasmRanges.size() < kMaxWasmRanges)
+    {
+        gWasmRanges.push_back(WasmRange{address, size});
+        return;
+    }
+    gWasmRanges[nextRange] = WasmRange{address, size};
+    nextRange = (nextRange + 1) % kMaxWasmRanges;
 }
 
 extern "C" void WaMapperLogOffsetMiss(const char *baseType, uint32_t offset)

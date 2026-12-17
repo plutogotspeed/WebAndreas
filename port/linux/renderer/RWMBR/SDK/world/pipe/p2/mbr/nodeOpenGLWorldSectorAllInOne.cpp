@@ -213,6 +213,13 @@ static RwBool openglDefaultWorldSectorInstanceCB(void *object, RxOpenGLMeshInsta
 
     instanceData->vertexDataSize = instanceData->numVertices * instanceData->vertexStride;
 
+    // A sector re-instanced later discards its previous stored array; release it before replacing the pointer.
+    if (instanceData->emuArrayRef)
+    {
+        emu_ArraysDelete(instanceData->emuArrayRef);
+        instanceData->emuArrayRef = 0;
+    }
+
     baseVertexMem = (RwUInt8 *)malloc(instanceData->vertexDataSize);
     if (!baseVertexMem)
         return FALSE;

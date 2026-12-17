@@ -242,9 +242,21 @@ EM_JS(void, gtasa_mouse_state, (int *dx, int *dy, int *wheel, int *buttons, int 
         return;
     }
     const words = new Int32Array(ring);
-    setValue(dx, Atomics.exchange(words, 3, 0), 'i32');
-    setValue(dy, Atomics.exchange(words, 4, 0), 'i32');
-    setValue(wheel, Atomics.exchange(words, 5, 0), 'i32');
+    let mdx = Atomics.exchange(words, 3, 0);
+    let mdy = Atomics.exchange(words, 4, 0);
+    let mwheel = Atomics.exchange(words, 5, 0);
+    // A streaming stall / long frame lets pointer events pile up; applying the whole pile in one frame snaps the
+    // camera. Cap the per-frame delta (and wheel) so a hitch cannot spin or glitch the view.
+    const maxMouse = 100;
+    if (mdx > maxMouse) mdx = maxMouse;
+    else if (mdx < -maxMouse) mdx = -maxMouse;
+    if (mdy > maxMouse) mdy = maxMouse;
+    else if (mdy < -maxMouse) mdy = -maxMouse;
+    if (mwheel > 4) mwheel = 4;
+    else if (mwheel < -4) mwheel = -4;
+    setValue(dx, mdx, 'i32');
+    setValue(dy, mdy, 'i32');
+    setValue(wheel, mwheel, 'i32');
     setValue(buttons, Atomics.load(words, 6), 'i32');
     setValue(shift, Atomics.load(words, 7), 'i32');
 });

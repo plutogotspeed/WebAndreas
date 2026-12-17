@@ -547,6 +547,11 @@ RwBool _rwOpenGLRasterLock(void *pPixels, void *rasterIn, RwInt32 accessMode)
 
                 // size_t: the sign extensions come before the multiply, and arm64 loads stride first
                 rasterParent->cpPixels = (RwUInt8 *)RwDriverMalloc((size_t)rasterParent->stride * rasterParent->height);
+                if (rasterParent->cpPixels == NULL)
+                {
+                    RWERROR((E_RW_NOMEM, rasterParent->stride * rasterParent->height));
+                    return FALSE;
+                }
 
                 dstPixels = rasterParent->cpPixels;
                 for (y = rasterParent->height - 1; y >= 0; y--)
@@ -822,9 +827,9 @@ RwBool _rwOpenGLRasterUnlock(void *inOut, void *ras, RwInt32 flags)
                         free(mipBuffers[0]);
                         free(mipBuffers[1]);
                     }
-
-                    free(rgba);
                 }
+                // Also release the converted copy when no texture could be created/attached (rt without texture).
+                free(rgba);
             }
 
             // a level other than level 0, or a raster that doesn't keep its pixels: freed, and a texture's kept

@@ -42,8 +42,13 @@ RwBool Instance(void *object, RxOpenGLMeshInstanceData *instanceData, const RwBo
         return TRUE;
     }
 
-    if (instanceData->emuArrayRef && reinstance)
+    // Any previous array is replaced below (both on reinstance and when a non-reinstanced call rebuilds): delete it
+    // and clear the field before allocating, otherwise the old ArrayState (and its vertex/GPU buffers) leaks and a
+    // failed allocation leaves a dangling pointer that would later be double-freed.
+    if (instanceData->emuArrayRef) {
         emu_ArraysDelete(instanceData->emuArrayRef);
+        instanceData->emuArrayRef = 0;
+    }
 
     if (!reinstance)
     {

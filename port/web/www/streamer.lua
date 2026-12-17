@@ -22,11 +22,13 @@ local streamer = {}
 
 local jobs = {}
 local jobList = {}
+local finishedIds = {}
 local nextId = 0
 local running = false
 local generation = 0
 local BUDGET = 1            -- custom assets loaded per frame (parsing still runs on the game thread)
 local DEFAULT_TIMEOUT = 900 -- frames (~15s at 60fps) before a stuck prefetch is reported as failed
+local MAX_FINISHED_JOBS = 256 -- bounded history kept for getJob/getState after a job completes
 
 local function fire(callback, ...)
     if type(callback) == 'function' then
@@ -38,13 +40,27 @@ local function fire(callback, ...)
 end
 
 local function finishJob(job, state, result)
+    if job.state == 'loaded' or job.state == 'failed' then
+        return
+    end
     job.state = state
+    local callback
     if state == 'loaded' then
         job.result = result
-        fire(job.onLoaded, result)
+        callback = job.onLoaded
     else
         job.error = result
-        fire(job.onFailed, result)
+        callback = job.onFailed
+    end
+    -- Release the callbacks once the job is done; keeping them on the job table pinned their closures and captured
+    -- values, and the job list was scanned every frame without ever being compacted.
+    job.onLoaded = nil
+    job.onFailed = nil
+    fire(callback, result)
+    finishedIds[#finishedIds + 1] = job.id
+    if #finishedIds > MAX_FINISHED_JOBS then
+        local oldId = table.remove(finishedIds, 1)
+        jobs[oldId] = nil
     end
 end
 
@@ -62,6 +78,16 @@ local function loadJob(job)
 end
 
 local function pump()
+    -- Drop completed entries before iterating; callbacks fired below may append new jobs to jobList, so this is done
+    -- with a fresh table rather than mutating in place.
+    local active = {}
+    for i = 1, #jobList do
+        local job = jobList[i]
+        if job and job.state ~= 'loaded' and job.state ~= 'failed' then
+            active[#active + 1] = job
+        end
+    end
+    jobList = active
     local loadedThisFrame = 0
     local count = #jobList
     for i = 1, count do
@@ -249,6 +275,7 @@ end
 function streamer.clear()
     jobs = {}
     jobList = {}
+    finishedIds = {}
 end
 
 return streamer

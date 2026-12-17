@@ -9,23 +9,45 @@ extern "C" {
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 namespace {
 
 const int MAX_IMGUI_STATES = 24;
+const int MAX_IMGUI_WINDOW_DEPTH = 32;
+const int MAX_MOON_FONTS = 64;
 
 struct MoonImGuiState
 {
     lua_State *L;
     int drawRef;
+    unsigned char windowKinds[MAX_IMGUI_WINDOW_DEPTH];
+    int windowDepth;
 };
 
-MoonImGuiState imguiStates[MAX_IMGUI_STATES];
+// States are owned here and removed when their lua_State closes. Keeping pointers (and removing entries) means a
+// script that fails to load or finishes never leaves MoonImGuiDrawScripts with a dangling lua_State or a registry
+// reference that pins its callback closure forever.
+MoonImGuiState *imguiStates[MAX_IMGUI_STATES];
 int imguiStateCount;
 char imguiStateKey;
+
+// Custom fonts are cached by resolved path and size and reference counted, so a draw loop calling renderCreateFont
+// every frame reuses one atlas font instead of allocating a new TTF copy and GPU atlas entry per call.
+struct MoonFontSlot
+{
+    bool used;
+    int refs;
+    float size;
+    ImFont *font;
+    char path[256];
+};
+
+MoonFontSlot moonFonts[MAX_MOON_FONTS];
 
 // Called from the main state and from each script's coroutine: the registry is shared, so the key works for both
 // without trying to match the coroutine pointer to the main lua_State.
@@ -38,23 +60,50 @@ MoonImGuiState *FindState(lua_State *L)
     return state;
 }
 
+void MoonPushWindow(MoonImGuiState *state, unsigned char kind)
+{
+    if (state && state->windowDepth < MAX_IMGUI_WINDOW_DEPTH)
+        state->windowKinds[state->windowDepth++] = kind;
+}
+
+// ImGui calls are only valid between NewFrame() and Render(). Scripts that call imgui.* from their main loop (outside
+// an OnDraw callback) made Dear ImGui assert and abort the game; outside a frame the widgets become no-ops.
+bool MoonImGuiInFrame()
+{
+    ImGuiContext *context = ImGui::GetCurrentContext();
+    return context && context->WithinFrameScope && context->CurrentWindowStack.Size > 0;
+}
+
 int lua_imgui_begin(lua_State *L)
 {
     const char *name = luaL_checkstring(L, 1);
-    lua_pushboolean(L, ImGui::Begin(name));
+    MoonImGuiState *state = FindState(L);
+    if (!MoonImGuiInFrame()) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
+    const bool open = ImGui::Begin(name);
+    MoonPushWindow(state, 0);
+    lua_pushboolean(L, open);
     return 1;
 }
 
 int lua_imgui_end(lua_State *L)
 {
-    (void)L;
-    ImGui::End();
+    MoonImGuiState *state = FindState(L);
+    if (!state || state->windowDepth <= 0 || state->windowKinds[state->windowDepth - 1] != 0)
+        return 0;  // stray End: never pop a window this callback did not open
+    state->windowDepth--;
+    if (MoonImGuiInFrame())
+        ImGui::End();
     return 0;
 }
 
 int lua_imgui_text(lua_State *L)
 {
-    ImGui::TextUnformatted(luaL_checkstring(L, 1));
+    const char *text = luaL_checkstring(L, 1);
+    if (MoonImGuiInFrame())
+        ImGui::TextUnformatted(text);
     return 0;
 }
 
@@ -65,13 +114,18 @@ int lua_imgui_textcolored(lua_State *L)
     const float b = (float)luaL_checknumber(L, 3);
     const float a = (float)luaL_checknumber(L, 4);
     const char *text = luaL_checkstring(L, 5);
-    ImGui::TextColored(ImVec4(r, g, b, a), "%s", text);
+    if (MoonImGuiInFrame())
+        ImGui::TextColored(ImVec4(r, g, b, a), "%s", text);
     return 0;
 }
 
 int lua_imgui_button(lua_State *L)
 {
     const char *label = luaL_checkstring(L, 1);
+    if (!MoonImGuiInFrame()) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
     if (lua_gettop(L) >= 3)
         lua_pushboolean(L, ImGui::Button(label, ImVec2((float)luaL_checknumber(L, 2),
                                                       (float)luaL_checknumber(L, 3))));
@@ -92,7 +146,7 @@ int lua_imgui_checkbox(lua_State *L)
     } else {
         value = lua_toboolean(L, 2) != 0;
     }
-    const bool changed = ImGui::Checkbox(label, &value);
+    const bool changed = MoonImGuiInFrame() && ImGui::Checkbox(label, &value);
     if (boxed) {
         lua_pushboolean(L, value);
         lua_setfield(L, 2, "v");
@@ -116,7 +170,7 @@ int lua_imgui_sliderfloat(lua_State *L)
     }
     const float minimum = (float)luaL_checknumber(L, 3);
     const float maximum = (float)luaL_checknumber(L, 4);
-    const bool changed = ImGui::SliderFloat(label, &value, minimum, maximum);
+    const bool changed = MoonImGuiInFrame() && ImGui::SliderFloat(label, &value, minimum, maximum);
     if (boxed) {
         lua_pushnumber(L, value);
         lua_setfield(L, 2, "v");
@@ -129,21 +183,24 @@ int lua_imgui_sliderfloat(lua_State *L)
 int lua_imgui_separator(lua_State *L)
 {
     (void)L;
-    ImGui::Separator();
+    if (MoonImGuiInFrame())
+        ImGui::Separator();
     return 0;
 }
 
 int lua_imgui_sameline(lua_State *L)
 {
     (void)L;
-    ImGui::SameLine();
+    if (MoonImGuiInFrame())
+        ImGui::SameLine();
     return 0;
 }
 
 int lua_imgui_spacing(lua_State *L)
 {
     (void)L;
-    ImGui::Spacing();
+    if (MoonImGuiInFrame())
+        ImGui::Spacing();
     return 0;
 }
 
@@ -174,7 +231,8 @@ int lua_imgui_setnextwindowpos(lua_State *L)
 {
     float x = 0.0f, y = 0.0f;
     MoonLuaPosition(L, 1, x, y);
-    ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
+    if (MoonImGuiInFrame())
+        ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
     return 0;
 }
 
@@ -182,7 +240,8 @@ int lua_imgui_setnextwindowsize(lua_State *L)
 {
     float x = 0.0f, y = 0.0f;
     MoonLuaPosition(L, 1, x, y);
-    ImGui::SetNextWindowSize(ImVec2(x, y), ImGuiCond_Always);
+    if (MoonImGuiInFrame())
+        ImGui::SetNextWindowSize(ImVec2(x, y), ImGuiCond_Always);
     return 0;
 }
 
@@ -243,15 +302,25 @@ int lua_imgui_beginchild(lua_State *L)
     if (lua_gettop(L) >= 2)
         MoonLuaPosition(L, 2, width, height);
     const bool border = lua_toboolean(L, 3) != 0;
-    lua_pushboolean(L, ImGui::BeginChild(name, ImVec2(width, height),
-                                         border ? ImGuiChildFlags_Borders : 0, 0));
+    MoonImGuiState *state = FindState(L);
+    if (!MoonImGuiInFrame()) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
+    const bool open = ImGui::BeginChild(name, ImVec2(width, height), border ? ImGuiChildFlags_Borders : 0, 0);
+    MoonPushWindow(state, 1);
+    lua_pushboolean(L, open);
     return 1;
 }
 
 int lua_imgui_endchild(lua_State *L)
 {
-    (void)L;
-    ImGui::EndChild();
+    MoonImGuiState *state = FindState(L);
+    if (!state || state->windowDepth <= 0 || state->windowKinds[state->windowDepth - 1] != 1)
+        return 0;  // stray EndChild: ignore instead of popping the parent window
+    state->windowDepth--;
+    if (MoonImGuiInFrame())
+        ImGui::EndChild();
     return 0;
 }
 
@@ -259,7 +328,7 @@ int lua_imgui_selectable(lua_State *L)
 {
     const char *label = luaL_checkstring(L, 1);
     const bool selected = lua_toboolean(L, 2) != 0;
-    lua_pushboolean(L, ImGui::Selectable(label, selected));
+    lua_pushboolean(L, MoonImGuiInFrame() && ImGui::Selectable(label, selected));
     return 1;
 }
 
@@ -268,14 +337,16 @@ int lua_imgui_columns(lua_State *L)
     const int count = luaL_optint(L, 1, 1);
     const char *id = luaL_optstring(L, 2, NULL);
     const bool borders = lua_gettop(L) < 3 || lua_toboolean(L, 3) != 0;
-    ImGui::Columns(count, id, borders);
+    if (MoonImGuiInFrame())
+        ImGui::Columns(count, id, borders);
     return 0;
 }
 
 int lua_imgui_nextcolumn(lua_State *L)
 {
     (void)L;
-    ImGui::NextColumn();
+    if (MoonImGuiInFrame())
+        ImGui::NextColumn();
     return 0;
 }
 
@@ -289,7 +360,7 @@ int lua_imgui_inputtext(lua_State *L)
     char buffer[512];
     strncpy(buffer, value ? value : "", sizeof(buffer) - 1);
     buffer[sizeof(buffer) - 1] = 0;
-    const bool changed = ImGui::InputText(label, buffer, sizeof(buffer));
+    const bool changed = MoonImGuiInFrame() && ImGui::InputText(label, buffer, sizeof(buffer));
     if (changed) {
         lua_pushstring(L, buffer);
         lua_setfield(L, 2, "v");
@@ -312,11 +383,42 @@ ImU32 MoonArgb(lua_State *L, int index)
 
 ImFont *MoonLuaFont(lua_State *L, int index)
 {
-    const int fontIndex = luaL_optint(L, index, 0);
-    ImVector<ImFont *> &fonts = ImGui::GetIO().Fonts->Fonts;
-    if (fontIndex > 0 && fontIndex < fonts.Size)
-        return fonts[fontIndex];
+    const int fontId = luaL_optint(L, index, 0);
+    if (fontId > 0 && fontId < MAX_MOON_FONTS && moonFonts[fontId].used)
+        return moonFonts[fontId].font;
     return NULL;
+}
+
+// Resolves a Lua font path against the game folder when the relative form does not exist, and rejects files too small
+// for stb_truetype (AddFontFromMemoryTTF asserts on those).
+bool MoonResolveFontPath(const char *path, char *out, size_t cap)
+{
+    if (!path || !*path || cap == 0)
+        return false;
+    const char *candidates[2] = {path, NULL};
+    char gamePath[512];
+    if (path[0] != '/')
+    {
+        snprintf(gamePath, sizeof(gamePath), "/game/%s", path);
+        candidates[1] = gamePath;
+    }
+    for (int i = 0; i < 2 && candidates[i]; i++)
+    {
+        FILE *file = fopen(candidates[i], "rb");
+        if (!file)
+            continue;
+        fseek(file, 0, SEEK_END);
+        const long size = ftell(file);
+        fclose(file);
+        if (size <= 100)
+            continue;
+        const size_t length = strlen(candidates[i]);
+        if (length >= cap)
+            continue;
+        memcpy(out, candidates[i], length + 1);
+        return true;
+    }
+    return false;
 }
 
 int lua_render_drawline(lua_State *L)
@@ -327,7 +429,8 @@ int lua_render_drawline(lua_State *L)
     const float y2 = (float)luaL_checknumber(L, 4);
     const float width = (float)luaL_optnumber(L, 5, 1.0);
     const ImU32 color = MoonArgb(L, 6);
-    ImGui::GetForegroundDrawList()->AddLine(ImVec2(x1, y1), ImVec2(x2, y2), color, width);
+    if (MoonImGuiInFrame())
+        ImGui::GetForegroundDrawList()->AddLine(ImVec2(x1, y1), ImVec2(x2, y2), color, width);
     return 0;
 }
 
@@ -338,7 +441,8 @@ int lua_render_drawbox(lua_State *L)
     const float width = (float)luaL_checknumber(L, 3);
     const float height = (float)luaL_checknumber(L, 4);
     const ImU32 color = MoonArgb(L, 5);
-    ImGui::GetForegroundDrawList()->AddRectFilled(ImVec2(x, y), ImVec2(x + width, y + height), color);
+    if (MoonImGuiInFrame())
+        ImGui::GetForegroundDrawList()->AddRectFilled(ImVec2(x, y), ImVec2(x + width, y + height), color);
     return 0;
 }
 
@@ -351,9 +455,11 @@ int lua_render_drawboxborder(lua_State *L)
     const ImU32 color = MoonArgb(L, 5);
     const float border = (float)luaL_optnumber(L, 6, 1.0);
     const ImU32 borderColor = MoonArgb(L, 7);
-    ImDrawList *draw = ImGui::GetForegroundDrawList();
-    draw->AddRectFilled(ImVec2(x, y), ImVec2(x + width, y + height), color);
-    draw->AddRect(ImVec2(x, y), ImVec2(x + width, y + height), borderColor, 0.0f, 0, border);
+    if (MoonImGuiInFrame()) {
+        ImDrawList *draw = ImGui::GetForegroundDrawList();
+        draw->AddRectFilled(ImVec2(x, y), ImVec2(x + width, y + height), color);
+        draw->AddRect(ImVec2(x, y), ImVec2(x + width, y + height), borderColor, 0.0f, 0, border);
+    }
     return 0;
 }
 
@@ -366,19 +472,25 @@ int lua_render_drawpolygon(lua_State *L)
     const int corners = luaL_optint(L, 5, 3);
     const float rotation = (float)luaL_optnumber(L, 6, 0.0);
     const ImU32 color = MoonArgb(L, 7);
-    ImVec2 points[32];
-    const int count = corners > 32 ? 32 : (corners < 3 ? 3 : corners);
-    for (int i = 0; i < count; i++) {
-        const float angle = rotation + (float)i * 6.28318530718f / (float)count;
-        points[i] = ImVec2(x + cosf(angle) * width * 0.5f, y + sinf(angle) * height * 0.5f);
+    if (MoonImGuiInFrame()) {
+        ImVec2 points[32];
+        const int count = corners > 32 ? 32 : (corners < 3 ? 3 : corners);
+        for (int i = 0; i < count; i++) {
+            const float angle = rotation + (float)i * 6.28318530718f / (float)count;
+            points[i] = ImVec2(x + cosf(angle) * width * 0.5f, y + sinf(angle) * height * 0.5f);
+        }
+        ImGui::GetForegroundDrawList()->AddConvexPolyFilled(points, count, color);
     }
-    ImGui::GetForegroundDrawList()->AddConvexPolyFilled(points, count, color);
     return 0;
 }
 
 int lua_render_textlength(lua_State *L)
 {
     const char *text = luaL_checkstring(L, 2);
+    if (!MoonImGuiInFrame()) {
+        lua_pushnumber(L, 0);
+        return 1;
+    }
     ImFont *font = MoonLuaFont(L, 1);
     const ImVec2 size = font ? font->CalcTextSizeA(font->LegacySize, FLT_MAX, 0.0f, text) : ImGui::CalcTextSize(text);
     lua_pushnumber(L, size.x);
@@ -387,6 +499,10 @@ int lua_render_textlength(lua_State *L)
 
 int lua_render_textheight(lua_State *L)
 {
+    if (!MoonImGuiInFrame()) {
+        lua_pushnumber(L, 0);
+        return 1;
+    }
     ImFont *font = MoonLuaFont(L, 1);
     lua_pushnumber(L, font ? font->LegacySize : ImGui::GetTextLineHeight());
     return 1;
@@ -398,31 +514,94 @@ int lua_render_fonttext(lua_State *L)
     const float x = (float)luaL_checknumber(L, 3);
     const float y = (float)luaL_checknumber(L, 4);
     const ImU32 color = MoonArgb(L, 5);
-    ImFont *font = MoonLuaFont(L, 1);
-    if (font)
-        ImGui::PushFont(font);
-    ImGui::GetForegroundDrawList()->AddText(ImVec2(x, y), color, text);
-    if (font)
-        ImGui::PopFont();
+    if (MoonImGuiInFrame()) {
+        ImFont *font = MoonLuaFont(L, 1);
+        if (font)
+            ImGui::PushFont(font);
+        ImGui::GetForegroundDrawList()->AddText(ImVec2(x, y), color, text);
+        if (font)
+            ImGui::PopFont();
+    }
     return 0;
 }
 
 int lua_render_createfont(lua_State *L)
 {
     const char *path = luaL_optstring(L, 1, NULL);
-    const float size = (float)luaL_optnumber(L, 2, 16.0);
+    float size = (float)luaL_optnumber(L, 2, 16.0);
     if (!path || !*path) {
         lua_pushnumber(L, 1);
         return 1;
     }
-    ImFont *font = ImGui::GetIO().Fonts->AddFontFromFileTTF(path, size);
+    // Clamp absurd sizes: a script passing a huge value would otherwise make stb_truetype try to allocate an
+    // enormous glyph atlas (or abort the wasm heap).
+    if (size < 4.0f)
+        size = 4.0f;
+    if (size > 256.0f)
+        size = 256.0f;
+    char resolved[256];
+    if (!MoonResolveFontPath(path, resolved, sizeof(resolved))) {
+        lua_pushnumber(L, 0);
+        return 1;
+    }
+    for (int i = 1; i < MAX_MOON_FONTS; i++) {
+        if (moonFonts[i].used && moonFonts[i].font && moonFonts[i].size == size &&
+            strcmp(moonFonts[i].path, resolved) == 0) {
+            moonFonts[i].refs++;
+            lua_pushnumber(L, i);
+            return 1;
+        }
+    }
+    ImFontAtlas *atlas = ImGui::GetCurrentContext() ? ImGui::GetIO().Fonts : NULL;
+    if (!atlas || atlas->Locked) {
+        lua_pushnumber(L, 0);
+        return 1;
+    }
+    int slot = -1;
+    for (int i = 1; i < MAX_MOON_FONTS; i++) {
+        if (!moonFonts[i].used) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        lua_pushnumber(L, 0);
+        return 1;
+    }
+    // With ImGuiBackendFlags_RendererHasTextures the dynamic atlas uploads new glyphs as it draws them; the legacy
+    // Fonts->Build() call is not needed and rebuilding the whole atlas on every font creation leaks/rebuilds state.
+    ImFont *font = atlas->AddFontFromFileTTF(resolved, size);
     if (!font) {
         lua_pushnumber(L, 0);
         return 1;
     }
-    ImGui::GetIO().Fonts->Build();
-    lua_pushnumber(L, ImGui::GetIO().Fonts->Fonts.Size - 1);
+    MoonFontSlot &entry = moonFonts[slot];
+    entry.used = true;
+    entry.refs = 1;
+    entry.size = size;
+    entry.font = font;
+    snprintf(entry.path, sizeof(entry.path), "%s", resolved);
+    lua_pushnumber(L, slot);
     return 1;
+}
+
+int lua_render_releasefont(lua_State *L)
+{
+    const int fontId = luaL_optint(L, 1, 0);
+    if (fontId <= 0 || fontId >= MAX_MOON_FONTS || !moonFonts[fontId].used)
+        return 0;
+    MoonFontSlot &entry = moonFonts[fontId];
+    if (--entry.refs > 0)
+        return 0;
+    ImFontAtlas *atlas = ImGui::GetCurrentContext() ? ImGui::GetIO().Fonts : NULL;
+    if (atlas && entry.font && !atlas->Locked)
+        atlas->RemoveFont(entry.font);
+    entry.used = false;
+    entry.refs = 0;
+    entry.size = 0.0f;
+    entry.font = NULL;
+    entry.path[0] = 0;
+    return 0;
 }
 
 int lua_render_nop(lua_State *L)
@@ -480,13 +659,15 @@ const luaL_Reg imguiLibrary[] = {
 extern "C" void MoonImGuiRegister(lua_State *L)
 {
     if (!FindState(L) && imguiStateCount < MAX_IMGUI_STATES) {
-        MoonImGuiState *state = &imguiStates[imguiStateCount];
+        MoonImGuiState *state = new MoonImGuiState();
         state->L = L;
         state->drawRef = 0;
+        state->windowDepth = 0;
+        memset(state->windowKinds, 0, sizeof(state->windowKinds));
         lua_pushlightuserdata(L, &imguiStateKey);
         lua_pushlightuserdata(L, state);
         lua_rawset(L, LUA_REGISTRYINDEX);
-        imguiStateCount++;
+        imguiStates[imguiStateCount++] = state;
     }
     luaL_register(L, "imgui", imguiLibrary);
 
@@ -500,7 +681,7 @@ extern "C" void MoonImGuiRegister(lua_State *L)
     lua_register(L, "renderFontDrawText", lua_render_fonttext);
     lua_register(L, "renderCreateFont", lua_render_createfont);
     lua_register(L, "renderLoadFont", lua_render_createfont);
-    lua_register(L, "renderReleaseFont", lua_render_nop);
+    lua_register(L, "renderReleaseFont", lua_render_releasefont);
     lua_register(L, "renderSetRenderState", lua_render_nop);
     lua_register(L, "renderBegin", lua_render_nop);
     lua_register(L, "renderEnd", lua_render_nop);
@@ -560,19 +741,52 @@ extern "C" void MoonImGuiRegister(lua_State *L)
     }
 }
 
+// Called before lua_close(): drops the draw callback reference and removes the state from the draw list so a closed
+// lua_State is never touched again (a failed script load or a finished script used to leave a dangling pointer here).
+extern "C" void MoonImGuiUnregister(lua_State *L)
+{
+    if (!L)
+        return;
+    for (int i = 0; i < imguiStateCount; i++) {
+        MoonImGuiState *state = imguiStates[i];
+        if (!state || state->L != L)
+            continue;
+        if (state->drawRef)
+            luaL_unref(L, LUA_REGISTRYINDEX, state->drawRef);
+        lua_pushlightuserdata(L, &imguiStateKey);
+        lua_pushnil(L);
+        lua_rawset(L, LUA_REGISTRYINDEX);
+        delete state;
+        imguiStates[i] = imguiStates[imguiStateCount - 1];
+        imguiStates[imguiStateCount - 1] = NULL;
+        imguiStateCount--;
+        return;
+    }
+}
+
 extern "C" void MoonImGuiDrawScripts()
 {
     for (int i = 0; i < imguiStateCount; i++) {
-        MoonImGuiState &state = imguiStates[i];
-        if (!state.drawRef)
+        MoonImGuiState *state = imguiStates[i];
+        if (!state || !state->L || !state->drawRef)
             continue;
-        lua_rawgeti(state.L, LUA_REGISTRYINDEX, state.drawRef);
-        if (lua_pcall(state.L, 0, 0, 0) != 0) {
-            const char *error = lua_tostring(state.L, -1);
+        state->windowDepth = 0;
+        // A Lua error or a missing End() inside one script must not leave ImGui's window/style/font stacks dirty:
+        // record the stack state, run the callback, then unwind whatever it left open before the next script draws.
+        ImGuiErrorRecoveryState before;
+        ImGui::ErrorRecoveryStoreState(&before);
+        lua_rawgeti(state->L, LUA_REGISTRYINDEX, state->drawRef);
+        const int status = lua_pcall(state->L, 0, 0, 0);
+        if (status != 0) {
+            const char *error = lua_tostring(state->L, -1);
             fprintf(stderr, "imgui: script draw error: %s\n", error ? error : "unknown");
-            lua_pop(state.L, 1);
-            luaL_unref(state.L, LUA_REGISTRYINDEX, state.drawRef);
-            state.drawRef = 0;
+            lua_pop(state->L, 1);
+        }
+        ImGui::ErrorRecoveryTryToRecoverState(&before);
+        state->windowDepth = 0;
+        if (status != 0) {
+            luaL_unref(state->L, LUA_REGISTRYINDEX, state->drawRef);
+            state->drawRef = 0;
         }
     }
 }

@@ -16,9 +16,11 @@ void RQ_Command_rqInit(char *&qData)
     glFrontFace(GL_CCW);
 
     const char *glVendor = (const char *)glGetString(GL_VENDOR);
+    free((void *)rqVendor);
     rqVendor = strdup(glVendor ? glVendor : "");
 
     const char *glRenderer = (const char *)glGetString(GL_RENDERER);
+    free((void *)rqRenderer);
     rqRenderer = strdup(glRenderer ? glRenderer : "");
 
     const char *extensions = (const char *)glGetString(GL_EXTENSIONS);

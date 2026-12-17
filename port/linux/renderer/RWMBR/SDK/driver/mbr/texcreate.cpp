@@ -536,6 +536,13 @@ RwBool _rwOpenGLNativeTextureReadD3D9(void *streamIn, void *textureIn)
 
                 if (size != 0)
                 {
+                    // A corrupt or deliberately malformed TXD level size must not overflow the scratch buffer.
+                    if (size > maxSize)
+                    {
+                        free(curData);
+                        RwRasterDestroy(raster);
+                        return FALSE;
+                    }
                     if (RwStreamRead(stream, curData, size) != size)
                     {
                         free(curData);

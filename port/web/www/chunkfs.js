@@ -1,4 +1,4 @@
-﻿/*
+/*
  * A read-only file system over a static, chunked archive for the browser build.
  *
  * The game's whole 4.66 GB folder is stored once, in path-sorted order, as one
@@ -91,6 +91,31 @@ function mountChunkFS(FS, mountpoint, options)
     // the guest's open flags, as Emscripten hands them to a stream: O_RDONLY is 0, so any of these means a write
     var O_WRONLY = 1, O_RDWR = 2, O_CREAT = 64, O_TRUNC = 512, O_APPEND = 1024;
     var CHUNK = options.manifest.chunkSize;
+    // Shared read-ahead cache (page -> worker, no XHR): must match index.html's CHUNK_CACHE_* constants.
+    var SHARED_SLOTS = 32;
+    var SHARED_SLOT_SIZE = 1048576;
+    var SHARED_META_WORDS = SHARED_SLOTS * 4;
+    var SHARED_DATA_OFFSET = SHARED_META_WORDS * 4;
+    var sharedSab = self.webandreasChunkCache || null;
+    var sharedMeta = sharedSab ? new Int32Array(sharedSab, 0, SHARED_META_WORDS) : null;
+    var sharedData = sharedSab ? new Uint8Array(sharedSab, SHARED_DATA_OFFSET, SHARED_SLOTS * SHARED_SLOT_SIZE) : null;
+    function takeSharedChunk(index)
+    {
+        if (!sharedMeta)
+            return null;
+        for (var i = 0; i < SHARED_SLOTS; i++) {
+            var base = i * 4;
+            if (Atomics.load(sharedMeta, base) === 2 && Atomics.load(sharedMeta, base + 1) === index) {
+                if (Atomics.compareExchange(sharedMeta, base, 2, 3) === 2) {
+                    var length = Math.min(Atomics.load(sharedMeta, base + 2), SHARED_SLOT_SIZE);
+                    var bytes = sharedData.slice(i * SHARED_SLOT_SIZE, i * SHARED_SLOT_SIZE + length);
+                    Atomics.store(sharedMeta, base, 0);
+                    return bytes;
+                }
+            }
+        }
+        return null;
+    }
     // The persistent service-worker cache already holds every fetched chunk, so this only needs the hot working set;
     // 32 MB keeps the current area and radio reads in RAM without holding tens of MB of cold chunks.
     var CHUNKS = 32;
@@ -215,6 +240,15 @@ function mountChunkFS(FS, mountpoint, options)
         if (found) {
             stats.cacheHits++;
             return found;
+        }
+        var shared = takeSharedChunk(index);
+        if (shared) {
+            stats.cacheHits++;
+            chunks.set(index, shared);
+            chunkOrder.push(index);
+            while (chunkOrder.length > CHUNKS)
+                chunks.delete(chunkOrder.shift());
+            return shared;
         }
         var bytes = chunkfsFetch(options.manifest, base, index);
         stats.requests++;

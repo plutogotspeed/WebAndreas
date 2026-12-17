@@ -34,6 +34,7 @@ static RxPipeline *openglMatFXAtomicPipeline;
 static RxPipeline *openglMatFXWorldSectorPipeline;
 // the bump map's reusable vertex scratch (openglMatFXCalcBumpUVs), released with the pipelines
 static void *openglMatFXBumpVertexBuffer;
+static RwUInt32 openglMatFXBumpVertexCapacity;
 
 // PC D3D9: the object the render callback draws and its type (rpATOMIC or rwSECTORATOMIC), for the effects that need
 // the atomic's own data: the bump map's perturbed coordinates (from its geometry) and D3D9's stage 1 (the second
@@ -86,6 +87,7 @@ RwBool _rpMatFXPipelinesDestroy()
 
     free(openglMatFXBumpVertexBuffer);
     openglMatFXBumpVertexBuffer = NULL;
+    openglMatFXBumpVertexCapacity = 0;
 
     return TRUE;
 }
@@ -738,8 +740,6 @@ struct openglMatFXBumpVertex
 static openglMatFXBumpVertex *openglMatFXCalcBumpUVs(RxOpenGLMeshInstanceData *instanceData, const RpAtomic *atomic,
                                                      const MatFXBumpMapData *bumpMapData)
 {
-    static openglMatFXBumpVertex *vertices = NULL;
-    static RwUInt32 numAllocated = 0;
     const RpGeometry *geometry = RpAtomicGetGeometry(atomic);
     const RwUInt32 numVerts = instanceData->numVertices;
     const RwUInt32 first = instanceData->minVertexIdx;
@@ -758,17 +758,19 @@ static openglMatFXBumpVertex *openglMatFXCalcBumpUVs(RxOpenGLMeshInstanceData *i
         return NULL;
     }
 
-    if (numVerts > numAllocated)
+    // The cache lives in the file-scope buffer that _rpMatFXPipelinesDestroy frees, so after a pipeline teardown and
+    // rebuild the next call reallocates instead of writing through the old function-static pointer.
+    if (numVerts > openglMatFXBumpVertexCapacity)
     {
-        free(vertices);
-        vertices = (openglMatFXBumpVertex *)malloc(numVerts * sizeof(openglMatFXBumpVertex));
-        numAllocated = vertices ? numVerts : 0;
-        openglMatFXBumpVertexBuffer = vertices;
-        if (!vertices)
+        free(openglMatFXBumpVertexBuffer);
+        openglMatFXBumpVertexBuffer = malloc(numVerts * sizeof(openglMatFXBumpVertex));
+        openglMatFXBumpVertexCapacity = openglMatFXBumpVertexBuffer ? numVerts : 0;
+        if (!openglMatFXBumpVertexBuffer)
         {
             return NULL;
         }
     }
+    openglMatFXBumpVertex *vertices = (openglMatFXBumpVertex *)openglMatFXBumpVertexBuffer;
 
     openglMatFXBumpLight(bumpMapData, RwFrameGetLTM(RpAtomicGetFrame(atomic)), &lightPos, &directional);
 

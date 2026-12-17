@@ -672,6 +672,17 @@ void PortRendererReleaseResources()
         glDeleteFramebuffers(1, &rampFramebuffer);
         rampFramebuffer = 0;
     }
+    // Forget everything cached about the old context/programs so a recreated context rebuilds its framebuffers and
+    // gamma/FXAA resources instead of using stale zero/flags.
+    checkedBlit = false;
+    blitFramebuffer = NULL;
+    backSamples = 1;
+    backWidth = backHeight = 0;
+    rampSceneWidth = rampSceneHeight = 0;
+    rampTableVersion = ~0u;
+    rampOn = fxaaOn = fxaaFailed = false;
+    fxaaTexel = -1;
+    renderbufferStorageMultisample = NULL;
 }
 
 void PortRendererMakeCurrent(bool current)

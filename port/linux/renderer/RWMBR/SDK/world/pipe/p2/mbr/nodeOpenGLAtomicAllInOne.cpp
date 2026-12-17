@@ -624,9 +624,12 @@ static RwBool openglDefaultAtomicInstanceCB(void *object, RxOpenGLMeshInstanceDa
 
             RwUInt32 curOffset;
 
-            if (instanceData->emuArrayRef && reinstance)
+            // Delete the stored array whenever this mesh is being (re)instanced, not only on reinstance: a
+            // non-reinstanced call also rebuilds and would otherwise overwrite the pointer and leak the old array.
+            if (instanceData->emuArrayRef)
             {
                 emu_ArraysDelete(instanceData->emuArrayRef);
+                instanceData->emuArrayRef = 0;
             }
 
             if (!reinstance)

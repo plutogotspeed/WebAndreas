@@ -125,7 +125,7 @@ runOpcode(0x7F02, {{"i", enabled}}, "")
 ```
 **PORT extension**
 
-Port opcode: toggles the HUD/UI aspect fix (height-based HUD, radar, text and menu scaling). On by default in this build; widescreen.lua enables it only on wide canvases.
+Port opcode: toggles the HUD/UI aspect fix (height-based HUD, radar, text and menu scaling). Off by default; the MODS Widescreen toggle (or widescreen.lua) enables it only on wide canvases.
 
 ```lua
 runOpcode(0x7F02, {{"i", 1}}, "")

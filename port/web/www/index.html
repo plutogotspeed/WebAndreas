@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -87,7 +87,7 @@ body.launcher > #log, body.launcher > #debugwrap, body.launcher > #screen { disp
     text-shadow: 0 2px 0 #000, 0 0 18px #0008;
 }
 #launcher .wa-item::before {
-    content: '✦'; position: absolute; left: 10px; top: 50%; transform: translateY(-50%) scale(.66);
+    content: '?'; position: absolute; left: 10px; top: 50%; transform: translateY(-50%) scale(.66);
     color: #e6a23c; opacity: 0; transition: opacity 80ms linear, transform 80ms linear;
 }
 #launcher .wa-item:hover, #launcher .wa-item:focus-visible { color: #e6a23c; outline: none; }
@@ -192,14 +192,14 @@ body.touch #touchcontrols { display: block; }
         <img class="wa-logo" src="webandreas.png" alt="webandreas">
         <div class="wa-sub">GTA: SAN ANDREAS</div>
         <nav class="wa-menu" aria-label="WebAndreas launcher">
-            <button id="launch-play" class="wa-item wa-play" type="button"><span>PLAY</span><span class="wa-val">▶</span></button>
+            <button id="launch-play" class="wa-item wa-play" type="button"><span>PLAY</span><span class="wa-val">?</span></button>
             <button id="launch-ratio" class="wa-item" type="button"><span>ASPECT RATIO</span><span class="wa-val">16:9</span></button>
-            <button id="launch-res" class="wa-item" type="button"><span>RESOLUTION</span><span class="wa-val">720p · REC</span></button>
+            <button id="launch-res" class="wa-item" type="button"><span>RESOLUTION</span><span class="wa-val">720p ? REC</span></button>
             <button id="launch-assets" class="wa-item" type="button"><span>ASSETS</span><span class="wa-val">STREAM</span></button>
             <button id="launch-mods" class="wa-item" type="button"><span>MODS</span><span class="wa-val">0</span></button>
         </nav>
         <div id="launch-note" class="wa-note">Streaming from the hosted archive. Pick an option above.</div>
-        <div class="wa-foot">WEBANDREAS · UNOFFICIAL WEB PORT</div>
+        <div class="wa-foot">WEBANDREAS ? UNOFFICIAL WEB PORT</div>
     </div>
     <div id="launch-mods-panel" class="wa-sheet" hidden>
         <h2>MODS</h2>
@@ -208,6 +208,7 @@ body.touch #touchcontrols { display: block; }
         <div id="launch-mod-note" class="wa-note" style="margin:0 0 10px;min-height:1.2em"></div>
         <div class="wa-row">
             <button id="launch-gps" class="on" type="button">GPS MOD: ON</button>
+            <button id="launch-widescreen" type="button">WIDESCREEN MOD: OFF</button>
         </div>
         <div class="wa-row">
             <label class="wa-file">IMPORT LUA MOD<input id="launch-mod-lua" type="file" accept=".lua" multiple></label>
@@ -231,15 +232,15 @@ body.touch #touchcontrols { display: block; }
 <h1>webandreas - GTA: San Andreas</h1>
 <p class="sub">The decompilation as wasm32 in a Web Worker, the game's folder over HTTP, the renderer (RWMBR's GL ES 2 driver on a WebGL 2 context, drawing into the canvas above) and the game's sound, mixed by the port into an AudioWorklet's ring. It starts at the normal front end and runs until the tab is closed; <code>?frames=&lt;n&gt;</code> ends it after n frames (for unattended tests), <code>?play=1</code> starts the game immediately, <code>?trace=1</code> turns the port's tracing on (off by default; its readbacks cost frame time), <code>?res=1280x720</code> picks the render size (1280x720 by default; 640x480 and 800x600 are faster, 1920x1080 sharper), <code>?skipcutscenes=1</code> goes straight to gameplay. Click the canvas for mouse look. A browser's audio starts suspended until the page has had a gesture, so the first click or key starts the sound.</p>
 <div class="status">
-    <div class="chip">build <b id="build">â€”</b></div>
-    <div class="chip">worker <b id="worker">â€”</b></div>
-    <div class="chip">game state <b id="state">â€”</b></div>
-    <div class="chip">frames to go <b id="frames">â€”</b></div>
-    <div class="chip">presented <b id="fps">â€”</b></div>
-    <div class="chip">heap <b id="heap">â€”</b></div>
-    <div class="chip">over the wire <b id="wire">â€”</b></div>
-    <div class="chip" id="endchip">ended <b id="end">â€”</b></div>
-    <div class="chip">sound <b id="sound">â€”</b></div>
+    <div class="chip">build <b id="build">???</b></div>
+    <div class="chip">worker <b id="worker">???</b></div>
+    <div class="chip">game state <b id="state">???</b></div>
+    <div class="chip">frames to go <b id="frames">???</b></div>
+    <div class="chip">presented <b id="fps">???</b></div>
+    <div class="chip">heap <b id="heap">???</b></div>
+    <div class="chip">over the wire <b id="wire">???</b></div>
+    <div class="chip" id="endchip">ended <b id="end">???</b></div>
+    <div class="chip">sound <b id="sound">???</b></div>
     <button id="restart" type="button">restart</button>
     <button id="soundon" type="button">sound on</button>
     <button id="debugbtn" type="button" style="display:none">debug top</button>
@@ -288,10 +289,13 @@ const LAUNCH_KEY = 'webandreas.launcher.v1';
 const modFiles = {};
 let modsReady = Promise.resolve();
 let gpsModEnabled = true;
+let widescreenModEnabled = false;
 try {
     const savedLaunch = JSON.parse(localStorage.getItem(LAUNCH_KEY) || '{}');
     if (savedLaunch.gps === false)
         gpsModEnabled = false;
+    if (savedLaunch.widescreen === true)
+        widescreenModEnabled = true;
 } catch (error) {}
 
 const boxes = {
@@ -398,10 +402,13 @@ screen.addEventListener('mousemove', (event) => {
     const dy = event.movementY !== undefined ? event.movementY : y - lastMouseY;
     lastMouseX = x;
     lastMouseY = y;
-    if (dx || dy)
+    // Only pointer-locked movement is relative camera look. Without the lock the browser still reports movementX/Y for
+    // cursor motion, which used to spin the camera (and snap after a stall or lost lock); menus use the absolute event
+    // pushed below instead.
+    if (document.pointerLockElement === screen && (dx || dy)) {
         Atomics.add(inputHeader, 3, Math.round(dx));
-    if (dx || dy)
         Atomics.add(inputHeader, 4, Math.round(dy));
+    }
     pushInput(3, 0, '', Math.round(x), Math.round(y));
 });
 screen.addEventListener('mousedown', (event) => {
@@ -434,6 +441,17 @@ function tryPointerLock()
 screen.addEventListener('pointerdown', tryPointerLock);
 screen.addEventListener('click', tryPointerLock);
 window.addEventListener('keydown', tryPointerLock);
+// A lost/reacquired pointer lock must not replay movement that accumulated while the lock was changing (the browser
+// can deliver a final large movementX/Y around a lock transition). Reset the relative-mouse accumulators both ways.
+document.addEventListener('pointerlockchange', () => {
+    Atomics.store(inputHeader, 3, 0);
+    Atomics.store(inputHeader, 4, 0);
+    Atomics.store(inputHeader, 5, 0);
+});
+document.addEventListener('pointerlockerror', () => {
+    Atomics.store(inputHeader, 3, 0);
+    Atomics.store(inputHeader, 4, 0);
+});
 // no blur/focus events into the game: the PC game pauses when its window loses focus, but a browser tab is
 // routinely unfocused while the run is watched; the web build keeps its own clock running instead
 
@@ -786,6 +804,58 @@ requestAnimationFrame(presentFrame);
 const prefetchSeen = new Set();
 const prefetchQueue = [];
 let prefetchActive = 0;
+
+// Shared chunk cache: one 1 MB slot per chunk, readable synchronously by the game worker without an XHR round-trip.
+// Metadata per slot: [state, chunkIndex, length, 0]. state: 0 free, 1 page writing, 2 ready, 3 worker copying.
+const CHUNK_CACHE_SLOTS = 32;
+const CHUNK_CACHE_SLOT_SIZE = 1048576;
+const CHUNK_CACHE_META_WORDS = CHUNK_CACHE_SLOTS * 4;
+const CHUNK_CACHE_DATA_OFFSET = CHUNK_CACHE_META_WORDS * 4;
+let chunkCache = null;
+let chunkCacheMeta = null;
+let chunkCacheData = null;
+function setupChunkCache(sab)
+{
+    chunkCache = sab;
+    chunkCacheMeta = new Int32Array(sab, 0, CHUNK_CACHE_META_WORDS);
+    chunkCacheData = new Uint8Array(sab, CHUNK_CACHE_DATA_OFFSET, CHUNK_CACHE_SLOTS * CHUNK_CACHE_SLOT_SIZE);
+}
+function sharedChunkPut(index, bytes)
+{
+    if (!chunkCacheMeta || !bytes || bytes.length === 0 || bytes.length > CHUNK_CACHE_SLOT_SIZE)
+        return;
+    const meta = chunkCacheMeta, data = chunkCacheData;
+    for (let i = 0; i < CHUNK_CACHE_SLOTS; i++) {
+        const base = i * 4;
+        if (Atomics.load(meta, base) === 2 && Atomics.load(meta, base + 1) === index)
+            return;
+    }
+    let slot = -1;
+    for (let i = 0; i < CHUNK_CACHE_SLOTS; i++) {
+        const base = i * 4;
+        if (Atomics.compareExchange(meta, base, 0, 1) === 0) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        for (let i = 0; i < CHUNK_CACHE_SLOTS; i++) {
+            const base = i * 4;
+            if (Atomics.compareExchange(meta, base, 2, 1) === 2) {
+                slot = i;
+                break;
+            }
+        }
+    }
+    if (slot < 0)
+        return;
+    const base = slot * 4;
+    Atomics.store(meta, base + 1, index);
+    Atomics.store(meta, base + 2, bytes.length);
+    data.set(bytes, slot * CHUNK_CACHE_SLOT_SIZE);
+    Atomics.store(meta, base, 2);
+}
+
 function pumpPrefetch()
 {
     while (prefetchActive < 3 && prefetchQueue.length) {
@@ -798,6 +868,10 @@ function pumpPrefetch()
                 if (!response.ok)
                     throw new Error('prefetch HTTP ' + response.status);
                 return response.arrayBuffer();
+            })
+            .then((buffer) => {
+                if (buffer)
+                    sharedChunkPut(index, new Uint8Array(buffer));
             })
             .catch(() => { prefetchSeen.delete(index); })
             .then(() => {
@@ -832,13 +906,16 @@ function prefetchAsset(message)
             finish(1);
             return;
         }
-        let remaining = message.chunks.length;
+        // Fetch in reverse order: the 24-slot shared cache keeps the last-written chunks, and the loader reads from
+        // the beginning of the file. For assets larger than the shared cache this leaves the first chunks resident.
+        const chunks = message.chunks.slice().reverse();
+        let remaining = chunks.length;
         let next = 0;
         let active = 0;
         let failed = false;
         const pumpChunks = () => {
-            while (active < 4 && next < message.chunks.length) {
-                const index = message.chunks[next++];
+            while (active < 4 && next < chunks.length) {
+                const index = chunks[next++];
                 active++;
                 const name = String(index).padStart(6, '0') + '.bin';
                 const url = new URL('chunks/' + name, location.href);
@@ -848,6 +925,7 @@ function prefetchAsset(message)
                             throw new Error('prefetch HTTP ' + response.status);
                         return response.arrayBuffer();
                     })
+                    .then((buffer) => { if (buffer) sharedChunkPut(index, new Uint8Array(buffer)); })
                     .catch(() => { failed = true; })
                     .then(() => {
                         active--;
@@ -965,7 +1043,7 @@ function report(message)
         if (message.stats) {
             const mb = (message.stats.bytes / (1024 * 1024)).toFixed(1);
             boxes.wire.textContent = message.stats.requests + ' ranges, ' + mb + ' MB';
-            note += ' â€” ' + message.stats.requests + ' range requests, ' + mb + ' MB from the game\'s folder, ' +
+            note += ' ??? ' + message.stats.requests + ' range requests, ' + mb + ' MB from the game\'s folder, ' +
                     message.stats.cacheHits + ' from the read-ahead';
         }
         add(note);
@@ -1082,6 +1160,7 @@ let contextRestarted = false;
 // ImageBitmaps (drawFrame), so a restart keeps the page's one display element
 let startToken = 0;
 let gpsLuaReady = null;
+let widescreenLuaReady = null;
 
 // The built-in GPS script lives next to the page as gps.lua, the same sample users can import. It is mounted into
 // moonloader/ only for this run, so the toggle does not add a permanent user mod.
@@ -1096,6 +1175,18 @@ function loadGpsLua()
     return gpsLuaReady;
 }
 
+// Built-in Widescreen Fix: same /widescreen.lua sample, mounted only when the MODS toggle is on. Off by default.
+function loadWidescreenLua()
+{
+    if (!widescreenLuaReady) {
+        widescreenLuaReady = fetch('widescreen.lua', {cache: 'no-cache'})
+            .then((response) => response.ok ? response.arrayBuffer() : null)
+            .then((buffer) => buffer ? new Uint8Array(buffer) : null)
+            .catch(() => null);
+    }
+    return widescreenLuaReady;
+}
+
 async function start()
 {
     // a restart can be asked for twice (the button and the heap watcher); the later one wins, the earlier one stops
@@ -1108,16 +1199,27 @@ async function start()
         worker.terminate();
         worker = null;
     }
+    // Release everything the previous worker/run left behind on the page: an unshown ImageBitmap, pending readback
+    // pixels, and Lua audio streams (including their Web Audio nodes). The frame acknowledgement counter must restart
+    // with the new worker's framesPosted counter, or the one-frame-in-flight bound is lost after a restart.
+    if (pendingFrame) {
+        try { pendingFrame.close(); } catch (error) {}
+        pendingFrame = null;
+    }
+    pendingPixels = null;
+    stopAllMoonSounds();
+    prefetchQueue.length = 0;
+    Atomics.store(frameAck, 0, 0);
     log.textContent = '';
-    boxes.state.textContent = 'â€”';
-    boxes.frames.textContent = 'â€”';
-    boxes.fps.textContent = 'â€”';
-    boxes.wire.textContent = 'â€”';
-    boxes.end.textContent = 'â€”';
+    boxes.state.textContent = '???';
+    boxes.frames.textContent = '???';
+    boxes.fps.textContent = '???';
+    boxes.wire.textContent = '???';
+    boxes.end.textContent = '???';
     boxes.endChip.className = 'chip';
     boxes.build.textContent = build;
     boxes.worker.textContent = 'running';
-    boxes.sound.textContent = soundOn ? audioContext.state : 'â€”';
+    boxes.sound.textContent = soundOn ? audioContext.state : '???';
     presented = 0;
     // the new worker writes from the ring's write count: empty what the last run left unplayed
     Atomics.store(ringHeader, 0, Atomics.load(ringHeader, 1));
@@ -1135,6 +1237,14 @@ async function start()
             builtinGps = {'moonloader/webandreas_gps.lua': gpsBytes};
         else
             add('gps: gps.lua was not found; the built-in GPS is off');
+    }
+    let builtinWidescreen = null;
+    if (widescreenModEnabled) {
+        const widescreenBytes = await loadWidescreenLua();
+        if (widescreenBytes)
+            builtinWidescreen = {'moonloader/webandreas_widescreen.lua': widescreenBytes};
+        else
+            add('widescreen: widescreen.lua was not found; the built-in Widescreen Fix is off');
     }
     if (token !== startToken)
         return;
@@ -1173,9 +1283,11 @@ async function start()
     // Shared status words for the Lua streamer: 256 slots, written by prefetchAsset above and polled with Atomics by
     // the worker's streamerStatus.
     streamerAssetStatus = new SharedArrayBuffer(256 * 4);
+    setupChunkCache(new SharedArrayBuffer(CHUNK_CACHE_DATA_OFFSET + CHUNK_CACHE_SLOTS * CHUNK_CACHE_SLOT_SIZE));
     worker.postMessage({canvas: offscreen, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, frameAck,
                         opfs: !!window.__webandreasOpfs, savedUser, assetStatus: streamerAssetStatus,
-                        mods: Object.assign({}, builtinGps || {}, modFiles)}, [offscreen]);
+                        chunkCache: chunkCache,
+                        mods: Object.assign({}, builtinGps || {}, builtinWidescreen || {}, modFiles)}, [offscreen]);
 }
 
 // The gesture that starts the sound: a Web Audio context has to be made and resumed inside a click (or a key). The
@@ -1189,6 +1301,30 @@ let startingAudio = false;
 
 // Custom mod audio: an <audio> element per stream, optionally routed through a Web Audio panner.
 const moonSounds = new Map();
+function releaseMoonSound(entry)
+{
+    if (!entry)
+        return;
+    try { entry.audio.pause(); } catch (error) {}
+    if (entry.source) {
+        try { entry.source.disconnect(); } catch (error) {}
+        entry.source = null;
+    }
+    if (entry.panner) {
+        try { entry.panner.disconnect(); } catch (error) {}
+        entry.panner = null;
+    }
+    try {
+        entry.audio.removeAttribute('src');
+        entry.audio.load();
+    } catch (error) {}
+}
+function stopAllMoonSounds()
+{
+    for (const entry of moonSounds.values())
+        releaseMoonSound(entry);
+    moonSounds.clear();
+}
 function moonAudioContext()
 {
     if (!audioContext)
@@ -1245,22 +1381,24 @@ function handleMoonAudio(message)
         audio.volume = Math.max(0, Math.min(1, Number(message.volume) || 0));
         audio.crossOrigin = 'anonymous';
         audio.preload = 'auto';
-        const entry = {audio: audio, pos: null};
+        const entry = {audio: audio, pos: null, source: null, panner: null};
         moonSounds.set(id, entry);
+        // One-shot streams that end on their own were never removed from the map (scripts usually only call
+        // stopAudioStream for loops), retaining the element and its Web Audio graph for the rest of the session.
+        audio.addEventListener('ended', () => {
+            if (moonSounds.get(id) !== entry)
+                return;
+            moonSounds.delete(id);
+            releaseMoonSound(entry);
+        });
         audio.play().catch((error) => add('audio: ' + (error && error.message ? error.message : error)));
         return;
     }
     const entry = moonSounds.get(id);
     if (cmd === 1) {
         if (entry) {
-            try { entry.audio.pause(); } catch (error) {}
-            if (entry.source) {
-                try { entry.source.disconnect(); } catch (error) {}
-            }
-            if (entry.panner) {
-                try { entry.panner.disconnect(); } catch (error) {}
-            }
             moonSounds.delete(id);
+            releaseMoonSound(entry);
         }
         return;
     }
@@ -1479,11 +1617,11 @@ function applyResolution()
     const value = document.querySelector('#launch-res .wa-val');
     if (value) {
         const resolution = RESOLUTIONS[resolutionIndex];
-        value.textContent = resolution.label + (resolution.recommended ? ' · REC' : '');
+        value.textContent = resolution.label + (resolution.recommended ? ' ? REC' : '');
     }
     const note = document.getElementById('launch-note');
     if (note)
-        note.textContent = size.width + ' × ' + size.height + ' · ' + noteForAsset();
+        note.textContent = size.width + ' ? ' + size.height + ' ? ' + noteForAsset();
 }
 
 function applyRatio()
@@ -1527,6 +1665,15 @@ function applyGps()
     button.textContent = 'GPS MOD: ' + (gpsModEnabled ? 'ON' : 'OFF');
 }
 
+function applyWidescreen()
+{
+    const button = document.getElementById('launch-widescreen');
+    if (!button)
+        return;
+    button.classList.toggle('on', widescreenModEnabled);
+    button.textContent = 'WIDESCREEN MOD: ' + (widescreenModEnabled ? 'ON' : 'OFF');
+}
+
 function saveLaunchSettings()
 {
     try {
@@ -1535,6 +1682,7 @@ function saveLaunchSettings()
             resolution: resolutionIndex,
             asset: assetMode,
             gps: gpsModEnabled,
+            widescreen: widescreenModEnabled,
             source: document.getElementById('launch-source-url')?.value || '',
         }));
     } catch (error) {}
@@ -1706,7 +1854,7 @@ function renderMods()
         row.className = 'wa-mod';
         const label = document.createElement('span');
         const bytes = modFiles[path];
-        label.textContent = path + '  ·  ' + (bytes.length >= 1048576
+        label.textContent = path + '  ?  ' + (bytes.length >= 1048576
             ? (bytes.length / 1048576).toFixed(1) + ' MB'
             : Math.max(1, Math.round(bytes.length / 1024)) + ' KB');
         const remove = document.createElement('button');
@@ -1911,6 +2059,8 @@ function initLauncher()
         assetMode = saved.asset;
     if (typeof saved.gps === 'boolean')
         gpsModEnabled = saved.gps;
+    if (typeof saved.widescreen === 'boolean')
+        widescreenModEnabled = saved.widescreen;
     if (!isStatic && assetMode === 'download')
         assetMode = 'source';
     if (saved.source)
@@ -1918,6 +2068,7 @@ function initLauncher()
     applyRatio();
     applyAsset();
     applyGps();
+    applyWidescreen();
 
     document.getElementById('launch-play').addEventListener('click', launchGame);
     document.getElementById('launch-ratio').addEventListener('click', () => {
@@ -1939,6 +2090,11 @@ function initLauncher()
     document.getElementById('launch-gps').addEventListener('click', () => {
         gpsModEnabled = !gpsModEnabled;
         applyGps();
+        saveLaunchSettings();
+    });
+    document.getElementById('launch-widescreen').addEventListener('click', () => {
+        widescreenModEnabled = !widescreenModEnabled;
+        applyWidescreen();
         saveLaunchSettings();
     });
     document.getElementById('launch-mods').addEventListener('click', () => showModsPanel(true));
