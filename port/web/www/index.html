@@ -27,6 +27,13 @@
         margin: 0; border: 0; border-radius: 0; background: #000;
     }
     body.game.fill > #screen { object-fit: fill; }
+/* Vibrant Visuals post-processing overlays (driven by the Lua shader-uniform state). */
+#vibrant-grade, #vibrant-vignette {
+    display: none; position: fixed; inset: 0; pointer-events: none; z-index: 2; opacity: 0;
+}
+body.game > #vibrant-grade, body.game > #vibrant-vignette { display: block; }
+#vibrant-vignette { background: radial-gradient(ellipse at center, rgba(0,0,0,0) 42%, rgba(0,0,0,0.88) 100%); }
+#vibrant-grade { mix-blend-mode: soft-light; }
     #gamesound { display: none; position: fixed; right: 8px; top: 8px; z-index: 10; }
 #touchbuttons button {
     font: 12px ui-monospace, monospace; text-transform: uppercase; color: #fff; background: #000a;
@@ -209,6 +216,7 @@ body.touch #touchcontrols { display: block; }
         <div class="wa-row">
             <button id="launch-gps" class="on" type="button">GPS MOD: ON</button>
             <button id="launch-widescreen" type="button">WIDESCREEN MOD: OFF</button>
+            <button id="launch-vibrant" type="button">VIBRANT VISUALS: OFF</button>
         </div>
         <div class="wa-row">
             <label class="wa-file">IMPORT LUA MOD<input id="launch-mod-lua" type="file" accept=".lua" multiple></label>
@@ -246,6 +254,8 @@ body.touch #touchcontrols { display: block; }
     <button id="debugbtn" type="button" style="display:none">debug top</button>
 </div>
 <canvas id="screen" width="960" height="540"></canvas>
+<div id="vibrant-grade" aria-hidden="true"></div>
+<div id="vibrant-vignette" aria-hidden="true"></div>
 <button id="gamesound" type="button">sound on</button>
 <div id="touchcontrols">
     <div id="touchstick"><div id="touchknob"></div></div>
@@ -290,12 +300,15 @@ const modFiles = {};
 let modsReady = Promise.resolve();
 let gpsModEnabled = true;
 let widescreenModEnabled = false;
+let vibrantModEnabled = false;
 try {
     const savedLaunch = JSON.parse(localStorage.getItem(LAUNCH_KEY) || '{}');
     if (savedLaunch.gps === false)
         gpsModEnabled = false;
     if (savedLaunch.widescreen === true)
         widescreenModEnabled = true;
+    if (savedLaunch.vibrant === true)
+        vibrantModEnabled = true;
 } catch (error) {}
 
 const boxes = {
@@ -1009,8 +1022,30 @@ function report(message)
         return;
     }
     if (message.type === 'shaderUniforms') {
-        screen.style.filter = 'brightness(' + message.brightness.toFixed(3) + ') saturate(' +
-                              message.saturation.toFixed(3) + ') contrast(' + message.contrast.toFixed(3) + ')';
+        const filters = [
+            'brightness(' + message.brightness.toFixed(3) + ')',
+            'saturate(' + message.saturation.toFixed(3) + ')',
+            'contrast(' + message.contrast.toFixed(3) + ')',
+        ];
+        if (Math.abs(message.hue || 0) > 0.01)
+            filters.push('hue-rotate(' + message.hue.toFixed(1) + 'deg)');
+        screen.style.filter = filters.join(' ');
+        const grade = document.getElementById('vibrant-grade');
+        if (grade) {
+            const temperature = Number(message.temperature) || 0;
+            if (temperature > 0.001) {
+                grade.style.background = 'rgb(255,145,55)';
+                grade.style.opacity = Math.min(0.45, temperature * 0.45).toFixed(3);
+            } else if (temperature < -0.001) {
+                grade.style.background = 'rgb(60,130,255)';
+                grade.style.opacity = Math.min(0.45, -temperature * 0.45).toFixed(3);
+            } else {
+                grade.style.opacity = '0';
+            }
+        }
+        const vignette = document.getElementById('vibrant-vignette');
+        if (vignette)
+            vignette.style.opacity = Math.min(1, Math.max(0, Number(message.vignette) || 0) * 0.85).toFixed(3);
         return;
     }
     if (message.type === 'pointerlock') {
@@ -1161,6 +1196,7 @@ let contextRestarted = false;
 let startToken = 0;
 let gpsLuaReady = null;
 let widescreenLuaReady = null;
+let vibrantLuaReady = null;
 
 // The built-in GPS script lives next to the page as gps.lua, the same sample users can import. It is mounted into
 // moonloader/ only for this run, so the toggle does not add a permanent user mod.
@@ -1185,6 +1221,18 @@ function loadWidescreenLua()
             .catch(() => null);
     }
     return widescreenLuaReady;
+}
+
+// Built-in Vibrant Visuals: a Lua shader-uniform preset mounted only when the MODS toggle is on. Off by default.
+function loadVibrantLua()
+{
+    if (!vibrantLuaReady) {
+        vibrantLuaReady = fetch('vibrant_visuals.lua', {cache: 'no-cache'})
+            .then((response) => response.ok ? response.arrayBuffer() : null)
+            .then((buffer) => buffer ? new Uint8Array(buffer) : null)
+            .catch(() => null);
+    }
+    return vibrantLuaReady;
 }
 
 async function start()
@@ -1246,6 +1294,14 @@ async function start()
         else
             add('widescreen: widescreen.lua was not found; the built-in Widescreen Fix is off');
     }
+    let builtinVibrant = null;
+    if (vibrantModEnabled) {
+        const vibrantBytes = await loadVibrantLua();
+        if (vibrantBytes)
+            builtinVibrant = {'moonloader/webandreas_vibrant.lua': vibrantBytes};
+        else
+            add('vibrant: vibrant_visuals.lua was not found; the built-in Vibrant Visuals is off');
+    }
     if (token !== startToken)
         return;
     const surface = document.createElement('canvas');
@@ -1287,7 +1343,7 @@ async function start()
     worker.postMessage({canvas: offscreen, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, frameAck,
                         opfs: !!window.__webandreasOpfs, savedUser, assetStatus: streamerAssetStatus,
                         chunkCache: chunkCache,
-                        mods: Object.assign({}, builtinGps || {}, builtinWidescreen || {}, modFiles)}, [offscreen]);
+                        mods: Object.assign({}, builtinGps || {}, builtinWidescreen || {}, builtinVibrant || {}, modFiles)}, [offscreen]);
 }
 
 // The gesture that starts the sound: a Web Audio context has to be made and resumed inside a click (or a key). The
@@ -1674,6 +1730,15 @@ function applyWidescreen()
     button.textContent = 'WIDESCREEN MOD: ' + (widescreenModEnabled ? 'ON' : 'OFF');
 }
 
+function applyVibrant()
+{
+    const button = document.getElementById('launch-vibrant');
+    if (!button)
+        return;
+    button.classList.toggle('on', vibrantModEnabled);
+    button.textContent = 'VIBRANT VISUALS: ' + (vibrantModEnabled ? 'ON' : 'OFF');
+}
+
 function saveLaunchSettings()
 {
     try {
@@ -1683,6 +1748,7 @@ function saveLaunchSettings()
             asset: assetMode,
             gps: gpsModEnabled,
             widescreen: widescreenModEnabled,
+            vibrant: vibrantModEnabled,
             source: document.getElementById('launch-source-url')?.value || '',
         }));
     } catch (error) {}
@@ -2061,6 +2127,8 @@ function initLauncher()
         gpsModEnabled = saved.gps;
     if (typeof saved.widescreen === 'boolean')
         widescreenModEnabled = saved.widescreen;
+    if (typeof saved.vibrant === 'boolean')
+        vibrantModEnabled = saved.vibrant;
     if (!isStatic && assetMode === 'download')
         assetMode = 'source';
     if (saved.source)
@@ -2069,6 +2137,7 @@ function initLauncher()
     applyAsset();
     applyGps();
     applyWidescreen();
+    applyVibrant();
 
     document.getElementById('launch-play').addEventListener('click', launchGame);
     document.getElementById('launch-ratio').addEventListener('click', () => {
@@ -2095,6 +2164,11 @@ function initLauncher()
     document.getElementById('launch-widescreen').addEventListener('click', () => {
         widescreenModEnabled = !widescreenModEnabled;
         applyWidescreen();
+        saveLaunchSettings();
+    });
+    document.getElementById('launch-vibrant').addEventListener('click', () => {
+        vibrantModEnabled = !vibrantModEnabled;
+        applyVibrant();
         saveLaunchSettings();
     });
     document.getElementById('launch-mods').addEventListener('click', () => showModsPanel(true));

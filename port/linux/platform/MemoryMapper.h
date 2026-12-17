@@ -35,7 +35,12 @@ typedef struct WaShaderUniformState
     float timecycleR, timecycleG, timecycleB, timecycleA;
     float bloomIntensity;
     float saturation;
+    float contrast;
+    float vibrance;
     float gamma;
+    float temperature;
+    float vignette;
+    float hueShift;
     float fov;
     float aspectRatio;
     float weatherMix;

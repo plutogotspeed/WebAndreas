@@ -455,8 +455,8 @@ bool PortPadGetState(int, PortPadState *) { return false; }
 
 // Clean renderer-facing uniforms: the mapper state is read here (per frame) and posted to the page. No script or opcode
 // ever touches the GL context directly.
-EM_JS(void, gtasa_post_shader_uniforms, (float brightness, float saturation, float contrast), {
-    postMessage({type: 'shaderUniforms', brightness, saturation, contrast});
+EM_JS(void, gtasa_post_shader_uniforms, (float brightness, float saturation, float contrast, float hue, float vignette, float temperature), {
+    postMessage({type: 'shaderUniforms', brightness, saturation, contrast, hue, vignette, temperature});
 });
 
 // The finished frame as the page's to show: an ImageBitmap, transferred to the page's main thread (www/index.html's
@@ -724,14 +724,22 @@ void PortWindowSwap(bool vsync)
     {
         WaShaderUniformState *uniforms = WaMapperShaderUniforms();
         static float lastBrightness = -1.0f, lastSaturation = -1.0f, lastContrast = -1.0f;
+        static float lastHue = -999.0f, lastVignette = -1.0f, lastTemperature = -999.0f;
         const float brightness = 1.0f + uniforms->bloomIntensity * 0.25f;
-        const float saturation = uniforms->saturation;
-        const float contrast = 1.0f + (uniforms->gamma - 1.0f) * 0.5f;
-        if (brightness != lastBrightness || saturation != lastSaturation || contrast != lastContrast) {
+        const float saturation = uniforms->saturation * (1.0f + uniforms->vibrance * 0.55f);
+        const float contrast = uniforms->contrast * (1.0f + (uniforms->gamma - 1.0f) * 0.5f);
+        const float hue = uniforms->hueShift;
+        const float vignette = uniforms->vignette;
+        const float temperature = uniforms->temperature;
+        if (brightness != lastBrightness || saturation != lastSaturation || contrast != lastContrast ||
+            hue != lastHue || vignette != lastVignette || temperature != lastTemperature) {
             lastBrightness = brightness;
             lastSaturation = saturation;
             lastContrast = contrast;
-            gtasa_post_shader_uniforms(brightness, saturation, contrast);
+            lastHue = hue;
+            lastVignette = vignette;
+            lastTemperature = temperature;
+            gtasa_post_shader_uniforms(brightness, saturation, contrast, hue, vignette, temperature);
         }
     }
 

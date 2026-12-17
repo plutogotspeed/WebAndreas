@@ -534,7 +534,12 @@ void RegisterStarterEntries()
     gUniforms.timecycleA = 1.0f;
     gUniforms.bloomIntensity = 0.0f;
     gUniforms.saturation = 1.0f;
+    gUniforms.contrast = 1.0f;
+    gUniforms.vibrance = 0.0f;
     gUniforms.gamma = 1.0f;
+    gUniforms.temperature = 0.0f;
+    gUniforms.vignette = 0.0f;
+    gUniforms.hueShift = 0.0f;
     gUniforms.weatherMix = 0.0f;
 }
 
@@ -858,8 +863,18 @@ extern "C" int WaMapperSetShaderUniform(const char *name, float value)
         gUniforms.bloomIntensity = Clamp(value, 0.0f, 4.0f);
     else if (FloatEquals(name, "saturation"))
         gUniforms.saturation = Clamp(value, 0.0f, 2.0f);
+    else if (FloatEquals(name, "contrast"))
+        gUniforms.contrast = Clamp(value, 0.5f, 2.0f);
+    else if (FloatEquals(name, "vibrance"))
+        gUniforms.vibrance = Clamp(value, 0.0f, 1.5f);
     else if (FloatEquals(name, "gamma"))
         gUniforms.gamma = Clamp(value, 0.5f, 2.5f);
+    else if (FloatEquals(name, "temperature") || FloatEquals(name, "warmth"))
+        gUniforms.temperature = Clamp(value, -1.0f, 1.0f);
+    else if (FloatEquals(name, "vignette"))
+        gUniforms.vignette = Clamp(value, 0.0f, 1.0f);
+    else if (FloatEquals(name, "hue") || FloatEquals(name, "hueShift"))
+        gUniforms.hueShift = Clamp(value, -180.0f, 180.0f);
     else if (FloatEquals(name, "fov"))
         gUniforms.fov = Clamp(value, 10.0f, 120.0f);
     else if (FloatEquals(name, "aspect") || FloatEquals(name, "aspectRatio"))

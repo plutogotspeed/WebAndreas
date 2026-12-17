@@ -176,6 +176,7 @@ copyFile(path.join(wwwFolder, 'gps.lua'), path.join(siteFolder, 'gps.lua'));
 copyFile(path.join(wwwFolder, 'widescreen.lua'), path.join(siteFolder, 'widescreen.lua'));
 copyFile(path.join(wwwFolder, 'memory_bridge.lua'), path.join(siteFolder, 'memory_bridge.lua'));
 copyFile(path.join(wwwFolder, 'streamer.lua'), path.join(siteFolder, 'streamer.lua'));
+copyFile(path.join(wwwFolder, 'vibrant_visuals.lua'), path.join(siteFolder, 'vibrant_visuals.lua'));
 copyFile(path.join(wwwFolder, 'lua-api.html'), path.join(siteFolder, 'lua-api.html'));
 copyFile(path.join(wwwFolder, 'lua-api.js'), path.join(siteFolder, 'lua-api.js'));
 // Launcher background art is optional and intentionally not part of the source repository (it is game art). If the

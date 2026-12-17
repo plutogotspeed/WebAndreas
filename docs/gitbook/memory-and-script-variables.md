@@ -51,10 +51,10 @@ setShaderUniform(name, value)
 ```
 **Returns:** bool · **PORT extension**
 
-Sets a renderer-facing uniform: timecycle_r/g/b/a, bloom, saturation, gamma, fov, aspect, weather, extra0..extra7. The renderer reads the state per frame; scripts never call WebGL.
+Sets a renderer-facing uniform: timecycle_r/g/b/a, bloom, saturation, vibrance, contrast, gamma, hue, temperature/warmth, vignette, fov, aspect, weather, extra0..extra7. The renderer reads the state per frame (the built-in Vibrant Visuals mod uses this preset); scripts never call WebGL.
 
 ```lua
-setShaderUniform("bloom", 0.35)
+setShaderUniform("vibrance", 0.4)
 ```
 
 ## `streamerPrefetch`
