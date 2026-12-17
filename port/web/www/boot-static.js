@@ -70,8 +70,9 @@
     }
 
     // the page's canvas is the display: the module makes its WebGL 2 context on it
-    async function start(canvas, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, frameAck, userFiles, useOpfs, mods)
+    async function start(canvas, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, frameAck, userFiles, useOpfs, mods, assetStatus)
     {
+        self.webandreasAssetStatus = assetStatus;
         canvas.addEventListener('webglcontextlost', (event) => {
             event.preventDefault();
             post({type: 'contextlost'});
@@ -165,7 +166,7 @@
                               'chunkfs.js?v=' + encodeURIComponent(build));
                 start(event.data.canvas, event.data.audioRing, event.data.inputRing, event.data.framePixels,
                       event.data.debugFlag, event.data.vsyncCounter, event.data.frameAck, event.data.savedUser,
-                      event.data.opfs, event.data.mods)
+                      event.data.opfs, event.data.mods, event.data.assetStatus)
                     .catch((error) => post({type: 'error', text: (error && error.stack) || String(error)}));
             }
         };

@@ -819,6 +819,61 @@ function queuePrefetch(start, count)
     }
     pumpPrefetch();
 }
+
+// Whole-asset prefetch for the Lua/C++ streamer. The worker cannot wait on promises (the game loop never yields), so
+// it posts the request and polls the shared status word; this page fetches the file's chunks while the game runs.
+// 0 = loading, 1 = ready, 2 = failed.
+function prefetchAsset(message)
+{
+    const status = streamerAssetStatus ? new Int32Array(streamerAssetStatus) : null;
+    const finish = (code) => { if (status) Atomics.store(status, message.slot, code); };
+    if (Array.isArray(message.chunks)) {
+        if (message.chunks.length === 0) {
+            finish(1);
+            return;
+        }
+        let remaining = message.chunks.length;
+        let next = 0;
+        let active = 0;
+        let failed = false;
+        const pumpChunks = () => {
+            while (active < 4 && next < message.chunks.length) {
+                const index = message.chunks[next++];
+                active++;
+                const name = String(index).padStart(6, '0') + '.bin';
+                const url = new URL('chunks/' + name, location.href);
+                fetch(url, {headers: {'x-webandreas-prefetch': '1'}})
+                    .then((response) => {
+                        if (!response.ok)
+                            throw new Error('prefetch HTTP ' + response.status);
+                        return response.arrayBuffer();
+                    })
+                    .catch(() => { failed = true; })
+                    .then(() => {
+                        active--;
+                        if (--remaining === 0)
+                            finish(failed ? 2 : 1);
+                        else
+                            pumpChunks();
+                    });
+            }
+        };
+        pumpChunks();
+        return;
+    }
+    if (message.path) {
+        const relative = String(message.path).replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
+        fetch(new URL('game/' + relative, location.href))
+            .then((response) => {
+                if (!response.ok)
+                    throw new Error('prefetch HTTP ' + response.status);
+                return response.arrayBuffer();
+            })
+            .then(() => finish(1), () => finish(2));
+        return;
+    }
+    finish(1);
+}
 function report(message)
 {
     if (message.type === 'pixels') {
@@ -894,6 +949,10 @@ function report(message)
     }
     if (message.type === 'prefetch') {
         queuePrefetch(message.start, message.count);
+        return;
+    }
+    if (message.type === 'prefetchAsset') {
+        prefetchAsset(message);
         return;
     }
     if (message.type === 'out') { add(message.text); return; }
@@ -1014,6 +1073,7 @@ function forgetUserFile(path)
 }
 
 let worker = null;
+let streamerAssetStatus = null;
 let heapRestarting = false;
 let contextRestarted = false;
 
@@ -1110,8 +1170,11 @@ async function start()
         }
     };
     debugWrap.style.display = 'none';
+    // Shared status words for the Lua streamer: 256 slots, written by prefetchAsset above and polled with Atomics by
+    // the worker's streamerStatus.
+    streamerAssetStatus = new SharedArrayBuffer(256 * 4);
     worker.postMessage({canvas: offscreen, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, frameAck,
-                        opfs: !!window.__webandreasOpfs, savedUser,
+                        opfs: !!window.__webandreasOpfs, savedUser, assetStatus: streamerAssetStatus,
                         mods: Object.assign({}, builtinGps || {}, modFiles)}, [offscreen]);
 }
 

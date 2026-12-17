@@ -10,6 +10,12 @@
 | [`playIfpAnimation`](#playifpanimation) | `playIfpAnimation(ped, path, name)` | bool |
 | [`getModelType`](#getmodeltype) | `getModelType(modelId)` | int |
 | [`getModelRwType`](#getmodelrwtype) | `getModelRwType(modelId)` | int |
+| [`streamer.addDff`](#streamer-adddff) | `streamer.addDff(path, modelId, opts)` | id |
+| [`streamer.addTxd`](#streamer-addtxd) | `streamer.addTxd(path, name, opts)` | id |
+| [`streamer.addTxdForModel`](#streamer-addtxdformodel) | `streamer.addTxdForModel(path, modelId, opts)` | id |
+| [`streamer.addIfp`](#streamer-addifp) | `streamer.addIfp(path, opts)` | id |
+| [`streamer.requestModel`](#streamer-requestmodel) | `streamer.requestModel(modelId, opts)` | id |
+| [`streamer.isDone`](#streamer-isdone) | `streamer.isDone(id)` | bool |
 
 ## `loadDff`
 
@@ -113,5 +119,83 @@ RenderWare model type (rpATOMIC/rpCLUMP).
 
 ```lua
 print(getModelRwType(3120))
+```
+
+## `streamer.addDff`
+
+```lua
+streamer.addDff(path, modelId, opts)
+```
+**Returns:** id · **PORT extension**
+
+Requires streamer.lua. Prefetches the DFF chunks in the page and loads it when ready, one asset per frame. opts: onLoaded, onFailed, timeoutFrames.
+
+```lua
+streamer.addDff("moonloader/obj.dff", 3120, {onLoaded=function(r) print(r) end})
+```
+
+## `streamer.addTxd`
+
+```lua
+streamer.addTxd(path, name, opts)
+```
+**Returns:** id · **PORT extension**
+
+Requires streamer.lua. Queues a TXD load after its chunks are prefetched.
+
+```lua
+streamer.addTxd("moonloader/obj.txd", "myobj")
+```
+
+## `streamer.addTxdForModel`
+
+```lua
+streamer.addTxdForModel(path, modelId, opts)
+```
+**Returns:** id · **PORT extension**
+
+Requires streamer.lua. Queues a TXD load and model assignment.
+
+```lua
+streamer.addTxdForModel("moonloader/obj.txd", 3120)
+```
+
+## `streamer.addIfp`
+
+```lua
+streamer.addIfp(path, opts)
+```
+**Returns:** id · **PORT extension**
+
+Requires streamer.lua. Queues a custom IFP load after prefetch.
+
+```lua
+streamer.addIfp("moonloader/custom.ifp")
+```
+
+## `streamer.requestModel`
+
+```lua
+streamer.requestModel(modelId, opts)
+```
+**Returns:** id · **PORT extension**
+
+Requires streamer.lua. Requests a base-game model and polls hasModelLoaded without blocking the frame.
+
+```lua
+streamer.requestModel(411, {onLoaded=function(m) print(m) end})
+```
+
+## `streamer.isDone`
+
+```lua
+streamer.isDone(id)
+```
+**Returns:** bool · **PORT extension**
+
+True after a streamer job loaded or failed.
+
+```lua
+if streamer.isDone(id) then end
 ```
 

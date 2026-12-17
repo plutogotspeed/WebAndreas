@@ -2872,6 +2872,56 @@ int lua_runOpcode(lua_State *L)
 
 // Browser-side sound playback. The worker posts a small command to the page, where an Audio element (optionally routed
 // through a Web Audio panner) plays it. The game's own mixer is unaffected.
+// Asset streamer bridge: the worker cannot await fetch(), so prefetch requests are posted to the page, which fetches
+// while the game keeps running; the page sets a shared status word the Lua streamer polls with Atomics.
+EM_JS(int, gtasa_streamer_prefetch, (const char *path, int slot), {
+    try {
+        const sab = self.webandreasAssetStatus;
+        if (!sab)
+            return 0;
+        const status = new Int32Array(sab);
+        if (slot < 0 || slot >= status.length)
+            return 0;
+        Atomics.store(status, slot, 0);
+        const filePath = UTF8ToString(path);
+        const message = {type: 'prefetchAsset', slot: slot, path: filePath};
+        if (typeof self.webandreasChunkfsAssetInfo === 'function') {
+            const info = self.webandreasChunkfsAssetInfo(filePath);
+            if (info) {
+                if (info.mod || info.opfs) {
+                    Atomics.store(status, slot, 1);
+                    return 1;
+                }
+                if (info.chunks)
+                    message.chunks = info.chunks;
+            }
+        } else if (typeof self.webandreasHttpfsAssetInfo === 'function') {
+            const info = self.webandreasHttpfsAssetInfo(filePath);
+            if (info && info.mod) {
+                Atomics.store(status, slot, 1);
+                return 1;
+            }
+        }
+        postMessage(message);
+        return 1;
+    } catch (error) {
+        return 0;
+    }
+});
+EM_JS(int, gtasa_streamer_status, (int slot), {
+    try {
+        const sab = self.webandreasAssetStatus;
+        if (!sab)
+            return 1;
+        const status = new Int32Array(sab);
+        if (slot < 0 || slot >= status.length)
+            return 2;
+        return Atomics.load(status, slot);
+    } catch (error) {
+        return 1;
+    }
+});
+
 EM_JS(void, gtasa_moon_audio, (int cmd, int id, const char *url, float volume, int loop, float x, float y, float z), {
     try {
         postMessage({__moonAudio: {cmd: cmd, id: id, url: url ? UTF8ToString(url) : '', volume: volume,
@@ -3849,6 +3899,30 @@ int lua_writeMemory(lua_State *L)
     return 0;
 }
 
+int lua_streamerPrefetch(lua_State *L)
+{
+    const char *path = luaL_checkstring(L, 1);
+    static int nextSlot;
+    const int slot = nextSlot++ & 255;
+    if (!gtasa_streamer_prefetch(path, slot)) {
+        lua_pushinteger(L, -1);
+        return 1;
+    }
+    lua_pushinteger(L, slot);
+    return 1;
+}
+
+int lua_streamerStatus(lua_State *L)
+{
+    const int slot = luaL_checkint(L, 1);
+    if (slot < 0) {
+        lua_pushinteger(L, 1);
+        return 1;
+    }
+    lua_pushinteger(L, gtasa_streamer_status(slot));
+    return 1;
+}
+
 int lua_setShaderUniform(lua_State *L)
 {
     const char *name = luaL_checkstring(L, 1);
@@ -4132,6 +4206,8 @@ void MoonRegisterApi(lua_State *L, MoonScript *script)
     lua_register(L, "readMemory", lua_readMemory);
     lua_register(L, "writeMemory", lua_writeMemory);
     lua_register(L, "setShaderUniform", lua_setShaderUniform);
+    lua_register(L, "streamerPrefetch", lua_streamerPrefetch);
+    lua_register(L, "streamerStatus", lua_streamerStatus);
     lua_register(L, "dumpMapperMisses", lua_dumpMapperMisses);
     lua_register(L, "getMapperMisses", lua_getMapperMisses);
     lua_register(L, "getStructElement", lua_memory_getstruct);
@@ -4304,7 +4380,12 @@ void MoonResumeChild(MoonScript &script, int slot, UInt32 now)
     if (!L)
         return;
     lua_sethook(L, MoonInstructionHook, LUA_MASKCOUNT, 5000000);
+    // A game call inside a child script (streaming, model loading) can pump a frame and re-enter this update; the
+    // coroutine is still running then, and resuming it twice is the "non-suspended coroutine" error. The same guard
+    // MoonResume uses for the main thread applies here.
+    script.running = true;
     const int status = lua_resume(L, 0);
+    script.running = false;
     if (status == LUA_YIELD) {
         int ms = 0;
         if (lua_gettop(L) > 0)

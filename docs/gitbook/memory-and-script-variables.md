@@ -5,6 +5,8 @@
 | [`readMemory`](#readmemory) | `readMemory(address, size, virtualProtect)` | int |
 | [`writeMemory`](#writememory) | `writeMemory(address, size, value, virtualProtect)` |  |
 | [`setShaderUniform`](#setshaderuniform) | `setShaderUniform(name, value)` | bool |
+| [`streamerPrefetch`](#streamerprefetch) | `streamerPrefetch(path)` | int |
+| [`streamerStatus`](#streamerstatus) | `streamerStatus(slot)` | int |
 | [`dumpMapperMisses`](#dumpmappermisses) | `dumpMapperMisses()` |  |
 | [`getMapperMisses`](#getmappermisses) | `getMapperMisses()` | string |
 | [`getStructElement`](#getstructelement) | `getStructElement(address, offset)` | int |
@@ -53,6 +55,32 @@ Sets a renderer-facing uniform: timecycle_r/g/b/a, bloom, saturation, gamma, fov
 
 ```lua
 setShaderUniform("bloom", 0.35)
+```
+
+## `streamerPrefetch`
+
+```lua
+streamerPrefetch(path)
+```
+**Returns:** int · **PORT extension**
+
+Asks the page to prefetch an asset file into the chunk/HTTP cache while the game keeps running. Returns a shared status slot, or -1 when no page cache is attached. The streamer.lua module wraps this.
+
+```lua
+local slot = streamerPrefetch("moonloader/my-object.dff")
+```
+
+## `streamerStatus`
+
+```lua
+streamerStatus(slot)
+```
+**Returns:** int · **PORT extension**
+
+Shared prefetch status: 0 loading, 1 ready, 2 failed. streamer.lua polls this to avoid blocking the frame.
+
+```lua
+print(streamerStatus(slot))
 ```
 
 ## `dumpMapperMisses`

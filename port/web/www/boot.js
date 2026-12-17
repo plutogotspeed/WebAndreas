@@ -79,8 +79,9 @@
     }
 
     // the page's canvas is the display (port/linux/platform/window_webgl.cpp): the module makes its WebGL 2 context on it
-    function start(canvas, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, userFiles, mods)
+    function start(canvas, audioRing, inputRing, framePixels, debugFlag, vsyncCounter, userFiles, mods, assetStatus)
     {
+        self.webandreasAssetStatus = assetStatus;
         canvas.addEventListener('webglcontextlost', (event) => {
             event.preventDefault();
             post({type: 'contextlost'});
@@ -150,7 +151,8 @@
                 importScripts('gta_sa.js?v=' + encodeURIComponent(build),
                               'httpfs.js?v=' + encodeURIComponent(build));
                 start(event.data.canvas, event.data.audioRing, event.data.inputRing, event.data.framePixels,
-                      event.data.debugFlag, event.data.vsyncCounter, event.data.savedUser, event.data.mods);
+                      event.data.debugFlag, event.data.vsyncCounter, event.data.savedUser, event.data.mods,
+                      event.data.assetStatus);
             }
         };
     }

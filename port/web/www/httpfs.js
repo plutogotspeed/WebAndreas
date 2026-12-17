@@ -369,5 +369,24 @@ function mountHTTPFS(FS, mountpoint, options)
             chunks.delete(chunkOrder.shift());
         prefetching.clear();
     };
+    // The Lua streamer asks whether a path is already an in-memory launcher mod (a sync read is free) or needs the page
+    // to fetch it into the HTTP cache first.
+    self.webandreasHttpfsAssetInfo = function (path)
+    {
+        var parts = String(path).replace(/\\/g, '/').split('/');
+        var node = root;
+        for (var i = 0; i < parts.length; i++) {
+            if (!parts[i])
+                continue;
+            if (!node.children)
+                return null;
+            node = node.children.get(parts[i].toLowerCase());
+            if (!node)
+                return null;
+        }
+        if (!node || node.dir)
+            return null;
+        return {mod: !!node.mod};
+    };
     return stats;
 }

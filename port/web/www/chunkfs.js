@@ -391,5 +391,34 @@ function mountChunkFS(FS, mountpoint, options)
         while (chunkOrder.length > keep)
             chunks.delete(chunkOrder.shift());
     };
+
+    // What the Lua streamer's prefetch needs for one asset path: an in-memory launcher mod (ready now), the OPFS
+    // archive (local, ready now), or the archive chunk indices the page should fetch ahead of the game's sync read.
+    self.webandreasChunkfsAssetInfo = function (path)
+    {
+        var parts = String(path).replace(/\\/g, '/').split('/');
+        var node = root;
+        for (var i = 0; i < parts.length; i++) {
+            if (!parts[i])
+                continue;
+            if (!node.children)
+                return null;
+            node = node.children.get(parts[i].toLowerCase());
+            if (!node)
+                return null;
+        }
+        if (!node || node.dir)
+            return null;
+        if (node.mod)
+            return {mod: true};
+        if (opfs)
+            return {opfs: true};
+        var first = Math.floor(node.offset / CHUNK);
+        var last = Math.floor((node.offset + Math.max(0, node.size - 1)) / CHUNK);
+        var list = [];
+        for (var c = first; c <= last; c++)
+            list.push(c);
+        return {chunks: list};
+    };
     return stats;
 }
